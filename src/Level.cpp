@@ -227,10 +227,10 @@ class $modify(WYRPlayLayer, PlayLayer) {
         float hue = 0.f;
     };
 
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
         setSpeed(false);
         g_portals = nullptr;
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
 
         if (freestyle()) {
             // Safe mode: GD treats the run like start-pos testing, so no

@@ -9,4 +9,6 @@ Every time you start a new level, you pick between two random options: a red car
 - **Freestyle** (mod settings) is safe mode: play the chaos on any level, nothing gets saved.
 
 ## Building
-Standard Geode mod: `geode build`, or CMake with `GEODE_SDK` set.
+Targets **Geode 6.1.0 / GD 2.2091**. Standard Geode mod: `geode build`, or CMake with `GEODE_SDK` set.
+
+If CMake fails with "fmt-module has C++ sources that may use modules" (seen with clang-cl), configure with `-DFMT_MODULE=OFF`.
