@@ -691,14 +691,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         // stats are kept out too (see resetLevel and the stats hook).
         m_fields->savedAttempts = m_level ? m_level->m_attempts.value() : 0;
         m_isTestMode = true;
-        {
-            auto label = CCLabelBMFont::create("Would You Rather - Safe Mode", "goldFont.fnt");
-            label->setScale(0.45f);
-            label->setAnchorPoint({ 0.f, 0.f });
-            label->setPosition({ 6.f, 4.f });
-            label->setOpacity(170);
-            m_uiLayer->addChild(label, 100);
-        }
         return true;
     }
 
