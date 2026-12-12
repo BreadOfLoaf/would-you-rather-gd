@@ -18,6 +18,12 @@
 			"description": "Play with the Would You Rather effects on any level <cy>without saving anything</c>: no progress, completions, coins or stars. Turn off for a real run, where completions count.",
 			"default": false
 		},
+		"debug-mode": {
+			"type": "bool",
+			"name": "Debug mode",
+			"description": "Adds a <cy>Debug</c> button to the pause menu where you can turn any choice on or off. For testing.",
+			"default": false
+		},
 		"show-object-ids": {
 			"type": "bool",
 			"name": "Show object IDs in editor",

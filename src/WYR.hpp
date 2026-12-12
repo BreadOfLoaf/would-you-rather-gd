@@ -66,6 +66,8 @@ bool freestyle(); // safe mode: nothing gets saved
 // like Cleanse) has been applied.
 void showChoice(std::string levelName, std::function<void()> onDone);
 void showRunLog();
+void showDebug(std::function<void()> onClose); // pick any choice (Debug mode)
+bool debugMode();
 
 void playSound(char const* file);
 

@@ -524,6 +524,176 @@ public:
     }
 };
 
+// ------------------------------------------------------------- debug --
+
+// Turn any choice on or off directly (setting: Debug mode).
+class DebugPopup : public Popup {
+protected:
+    static constexpr float W = 400.f;
+    static constexpr float H = 290.f;
+    std::function<void()> m_onClose;
+    CCLabelBMFont* m_rerollLabel = nullptr;
+
+    bool init(std::function<void()> onClose) {
+        if (!Popup::init(W, H)) return false;
+        m_onClose = std::move(onClose);
+        this->setTitle("Debug: Choices", "goldFont.fnt", 0.85f, 18.f);
+
+        auto note = CCLabelBMFont::create("Changes apply when you close this (the attempt restarts).", "chatFont.fnt");
+        note->setScale(0.6f);
+        note->setPosition({ W / 2.f, H - 38.f });
+        m_mainLayer->addChild(note);
+
+        float const listW = W - 40.f, listH = H - 100.f;
+        auto scroll = ScrollLayer::create({ listW, listH });
+        scroll->setAnchorPoint({ 0.f, 0.f });
+        scroll->setPosition({ 20.f, 46.f });
+        m_mainLayer->addChild(scroll);
+        auto bg = CCLayerColor::create({ 0, 0, 0, 70 }, listW, listH);
+        bg->setPosition({ 20.f, 46.f });
+        m_mainLayer->addChild(bg, -1);
+
+        auto const& options = allOptions();
+        float const rowH = 26.f;
+        std::vector<CCNode*> rows;
+        for (size_t i = 0; i < options.size(); i++) {
+            auto const& opt = options[i];
+            auto row = CCNode::create();
+            row->setContentSize({ listW, rowH });
+            auto name = fitted(opt.name, "bigFont.fnt", listW - 140.f, 0.42f);
+            name->setAnchorPoint({ 0.f, 0.5f });
+            name->setColor(kindColor(opt.kind));
+            name->setPosition({ 12.f, rowH / 2.f });
+            row->addChild(name);
+            auto kind = CCLabelBMFont::create(kindName(opt.kind), "bigFont.fnt");
+            kind->setScale(0.25f);
+            kind->setOpacity(150);
+            kind->setAnchorPoint({ 1.f, 0.5f });
+            kind->setPosition({ listW - 46.f, rowH / 2.f });
+            row->addChild(kind);
+
+            auto menu = CCMenu::create();
+            menu->setPosition({ 0.f, 0.f });
+            menu->setContentSize({ listW, rowH });
+            row->addChild(menu);
+            if (std::string_view(opt.id) == "reroll") {
+                auto spr = ButtonSprite::create("+1", "goldFont.fnt", "GJ_button_01.png", 0.7f);
+                spr->setScale(0.5f);
+                auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(DebugPopup::onReroll));
+                btn->setPosition({ listW - 22.f, rowH / 2.f });
+                menu->addChild(btn);
+                m_rerollLabel = kind;
+                this->updateReroll();
+            }
+            else if (!opt.oneShot) {
+                auto toggle = CCMenuItemToggler::createWithStandardSprites(this, menu_selector(DebugPopup::onToggle), 0.55f);
+                toggle->setTag(static_cast<int>(i));
+                toggle->toggle(isActive(opt.id));
+                toggle->setPosition({ listW - 22.f, rowH / 2.f });
+                menu->addChild(toggle);
+            }
+            else {
+                kind->setString("toggle a curse off instead");
+            }
+            rows.push_back(row);
+        }
+
+        float total = std::max(rows.size() * rowH, listH);
+        scroll->m_contentLayer->setContentSize({ listW, total });
+        float y = total;
+        for (auto row : rows) {
+            y -= rowH;
+            row->setPosition({ 0.f, y });
+            scroll->m_contentLayer->addChild(row);
+        }
+        scroll->scrollToTop();
+
+        auto menu = CCMenu::create();
+        menu->setPosition({ 0.f, 0.f });
+        menu->setContentSize({ W, H });
+        m_mainLayer->addChild(menu);
+        auto clearSpr = ButtonSprite::create("Clear All", "goldFont.fnt", "GJ_button_06.png", 0.7f);
+        clearSpr->setScale(0.6f);
+        auto clearBtn = CCMenuItemSpriteExtra::create(clearSpr, this, menu_selector(DebugPopup::onClear));
+        clearBtn->setPosition({ W / 2.f, 24.f });
+        menu->addChild(clearBtn);
+        m_scroll = scroll;
+        return true;
+    }
+
+    ScrollLayer* m_scroll = nullptr;
+
+    void updateReroll() {
+        if (m_rerollLabel) m_rerollLabel->setString(fmt::format("{} REROLLS", run().rerolls).c_str());
+    }
+
+    void onToggle(CCObject* sender) {
+        auto toggle = static_cast<CCMenuItemToggler*>(sender);
+        auto const& options = allOptions();
+        int i = toggle->getTag();
+        if (i < 0 || i >= static_cast<int>(options.size())) return;
+        auto id = options[i].id;
+        bool on = !toggle->isToggled(); // GD calls this before flipping it
+        auto& active = run().active;
+        if (on) {
+            if (!isActive(id)) active.emplace_back(id);
+            // keep clashing options apart, like the real pool does
+            if (auto other = options[i].conflictsWith; other && isActive(other)) {
+                deactivate(other);
+                this->setToggle(other, false);
+            }
+        }
+        else {
+            deactivate(id);
+        }
+        saveRun();
+    }
+
+    void setToggle(std::string_view id, bool on) {
+        if (!m_scroll) return;
+        auto const& options = allOptions();
+        for (auto row : CCArrayExt<CCNode*>(m_scroll->m_contentLayer->getChildren())) {
+            for (auto child : CCArrayExt<CCNode*>(row->getChildren())) {
+                auto menu = typeinfo_cast<CCMenu*>(child);
+                if (!menu) continue;
+                for (auto item : CCArrayExt<CCNode*>(menu->getChildren())) {
+                    auto t = typeinfo_cast<CCMenuItemToggler*>(item);
+                    if (t && t->getTag() >= 0 && t->getTag() < static_cast<int>(options.size()) && id == options[t->getTag()].id) t->toggle(on);
+                }
+            }
+        }
+    }
+
+    void onReroll(CCObject*) {
+        run().rerolls++;
+        saveRun();
+        this->updateReroll();
+    }
+
+    void onClear(CCObject*) {
+        run().active.clear();
+        saveRun();
+        for (auto const& opt : allOptions()) this->setToggle(opt.id, false);
+    }
+
+public:
+    static DebugPopup* create(std::function<void()> onClose) {
+        auto ret = new DebugPopup();
+        if (ret->init(std::move(onClose))) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+
+    void onClose(CCObject* sender) override {
+        auto cb = m_onClose;
+        Popup::onClose(sender);
+        if (cb) cb();
+    }
+};
+
 } // namespace
 
 void showChoice(std::string levelName, std::function<void()> onDone) {
@@ -537,6 +707,14 @@ void showChoice(std::string levelName, std::function<void()> onDone) {
 
 void showRunLog() {
     RunLogPopup::create()->show();
+}
+
+void showDebug(std::function<void()> onClose) {
+    DebugPopup::create(std::move(onClose))->show();
+}
+
+bool debugMode() {
+    return Mod::get()->getSettingValue<bool>("debug-mode");
 }
 
 } // namespace wyr

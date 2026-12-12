@@ -640,6 +640,9 @@ class $modify(WYRPlayLayer, PlayLayer) {
         std::vector<Ref<GameObject>> orbPool;  // taken out again, reused later
         float orbTimer = 3.f;
 
+        // Where the next ability name goes (top left)
+        float abilityTop = -1.f;
+
         // Surprise portals
         std::vector<FakePortal> portals;
         float portalTimer = 6.f;
@@ -770,8 +773,9 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }
         }
 
-        // Ability names stack down the top left.
-        float abilityTop = win.height - 8.f;
+        // Ability names stack down the top left (in the order they were added).
+        float& abilityTop = fields->abilityTop;
+        if (abilityTop < 0.f) abilityTop = win.height - 8.f;
         if (isActive("shield") && !fields->shield.exists()) {
             fields->shield.create(m_uiLayer, "SHIELD", abilityTop);
             abilityTop -= 16.f;
@@ -843,6 +847,36 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->chaser->setPosition(posIn(fields->persist, m_player1) - CCPoint { 400.f, 0.f });
             fields->persist->addChild(fields->chaser, 3);
         }
+    }
+
+    // Debug mode: choices changed from the pause menu. Build anything new,
+    // hide what's off, and restart the attempt so it all takes effect.
+    void debugApply() {
+        auto fields = m_fields.self();
+        if (!fields->begun) return;
+        if (isActive("ship-wave") && m_objects) {
+            for (auto obj : CCArrayExt<GameObject*>(m_objects)) {
+                if (obj && obj->m_objectType == GameObjectType::ShipPortal) obj->m_objectType = GameObjectType::WavePortal;
+            }
+        }
+        setSpeed(isActive("speed"));
+        this->setupHud();
+        auto show = [](CCNode* node, char const* id) { if (node) node->setVisible(isActive(id)); };
+        show(fields->randHud, "randomizer");
+        show(fields->shield.name, "shield");
+        show(fields->jump.name, "double-jump");
+        show(fields->laser.name, "laser-eyes");
+        show(fields->snackLabel, "snacks");
+        show(fields->buddy, "spikey-friend");
+        if (!isActive("shadow-clone") && fields->ghost) fields->ghost->setVisible(false);
+        if (!isActive("chaser") && fields->chaser) fields->chaser->setVisible(false);
+        if (!isActive("googly-eyes")) {
+            for (auto p : { m_player1, m_player2 }) {
+                if (!p || !p->m_iconSprite || !p->m_iconSprite->getParent()) continue;
+                if (auto eyes = p->m_iconSprite->getParent()->getChildByID("googly-eyes"_spr)) eyes->removeFromParent();
+            }
+        }
+        this->resetLevel();
     }
 
     void pickNextMode() {
@@ -1881,10 +1915,25 @@ class $modify(WYRPauseLayer, PauseLayer) {
         menu->addChild(btn);
         menu->setPosition({ win.width - 50.f, 25.f });
         this->addChild(menu, 10);
+
+        if (debugMode() && PlayLayer::get()) {
+            auto dspr = ButtonSprite::create("Debug", "goldFont.fnt", "GJ_button_04.png", 0.7f);
+            dspr->setScale(0.6f);
+            auto dbtn = CCMenuItemSpriteExtra::create(dspr, this, menu_selector(WYRPauseLayer::onDebug));
+            dbtn->setID("debug-button"_spr);
+            dbtn->setPosition({ 0.f, 30.f });
+            menu->addChild(dbtn);
+        }
     }
 
     void onRunLog(CCObject*) {
         showRunLog();
+    }
+
+    void onDebug(CCObject*) {
+        showDebug([] {
+            if (auto pl = PlayLayer::get()) static_cast<WYRPlayLayer*>(pl)->debugApply();
+        });
     }
 };
 
