@@ -200,6 +200,139 @@ void switchMode(GJBaseGameLayer* layer, PlayerObject* p, int mode) {
 
 constexpr float RANDOMIZE_EVERY = 10.f;
 
+// Position of a player in another node's space.
+CCPoint posIn(CCNode* node, PlayerObject* p) {
+    return node->convertToNodeSpace(p->getParent()->convertToWorldSpace(p->getPosition()));
+}
+
+// A quick solid burst (scale up, then vanish). Solid dots only: thin
+// CCDrawNode shapes render badly.
+void burst(CCNode* parent, CCPoint pos, ccColor4F color, float radius) {
+    auto dot = CCDrawNode::create();
+    dot->drawDot({ 0.f, 0.f }, radius, color);
+    dot->setPosition(pos);
+    dot->setScale(0.2f);
+    parent->addChild(dot, 20);
+    dot->runAction(CCSequence::create(
+        CCEaseOut::create(CCScaleTo::create(0.12f, 1.25f), 2.f),
+        CCScaleTo::create(0.15f, 0.f),
+        CCRemoveSelf::create(),
+        nullptr
+    ));
+}
+
+// ------------------------------------------------------- double jump --
+
+struct DoubleJump {
+    bool ready = true;
+    PlayerObject* pending = nullptr;     // pressed in mid-air, apply after physics
+    PlayerObject* groundPress = nullptr; // pressed on the ground: learn the jump strength
+    double jumpVel = 0.0;                // GD's own cube jump, measured
+};
+DoubleJump g_dj;
+
+// -------------------------------------------------------- googly eyes --
+
+class GooglyEyes : public CCNode {
+    PlayerObject* m_player = nullptr;
+    CCNode* m_pupils[2] {};
+    CCPoint m_base[2] = { { -5.f, 3.5f }, { 6.5f, 4.5f } };
+    float m_radius[2] = { 5.4f, 6.6f };
+    CCPoint m_off[2] {}, m_vel[2] {};
+
+public:
+    static GooglyEyes* create(PlayerObject* player) {
+        auto ret = new GooglyEyes();
+        if (ret->init(player)) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+
+    bool init(PlayerObject* player) {
+        if (!CCNode::init()) return false;
+        m_player = player;
+        for (int i = 0; i < 2; i++) {
+            auto white = CCDrawNode::create();
+            white->drawDot({ 0.f, 0.f }, m_radius[i] + 1.1f, { 0.f, 0.f, 0.f, 1.f });
+            white->drawDot({ 0.f, 0.f }, m_radius[i], { 1.f, 1.f, 1.f, 1.f });
+            white->setPosition(m_base[i]);
+            this->addChild(white);
+            auto pupil = CCDrawNode::create();
+            pupil->drawDot({ 0.f, 0.f }, m_radius[i] * 0.46f, { 0.f, 0.f, 0.f, 1.f });
+            pupil->setPosition(m_base[i]);
+            this->addChild(pupil, 1);
+            m_pupils[i] = pupil;
+        }
+        this->scheduleUpdate();
+        return true;
+    }
+
+    void update(float dt) override {
+        auto icon = m_player->m_iconSprite;
+        if (!icon) return;
+        this->setPosition(icon->getPosition());
+        this->setScale(icon->getScale());
+        this->setVisible(icon->isVisible());
+        dt = std::min(dt, 1.f / 30.f);
+
+        // Which way is "down" on screen, in the eyes' own (rotating) space.
+        auto origin = this->convertToWorldSpace({ 0.f, 0.f });
+        auto down = this->convertToNodeSpace(origin + CCPoint { 0.f, -10.f }) - this->convertToNodeSpace(origin);
+        float len = std::sqrt(down.x * down.x + down.y * down.y);
+        if (len > 0.001f) down = down * (1.f / len);
+
+        // Pupils hang on a wobbly spring.
+        for (int i = 0; i < 2; i++) {
+            float reach = m_radius[i] * 0.5f;
+            auto target = down * reach;
+            auto acc = (target - m_off[i]) * 170.f - m_vel[i] * 6.f;
+            m_vel[i] = m_vel[i] + acc * dt;
+            m_off[i] = m_off[i] + m_vel[i] * dt;
+            float d = std::sqrt(m_off[i].x * m_off[i].x + m_off[i].y * m_off[i].y);
+            if (d > reach) {
+                m_off[i] = m_off[i] * (reach / d);
+                m_vel[i] = m_vel[i] * -0.4f; // bonk off the edge
+            }
+            m_pupils[i]->setPosition(m_base[i] + m_off[i]);
+        }
+    }
+};
+
+// ----------------------------------------------------------- narrator --
+
+std::string narratorLine(int percent, int deaths, int lastPercent) {
+    auto pick = [](std::vector<char const*> const& lines) { return std::string(lines[randInt(0, static_cast<int>(lines.size()) - 1)]); };
+    if (deaths > 1 && std::abs(percent - lastPercent) <= 1) {
+        return pick({ "Same spot. Again. Love the consistency.", "Ah yes, this part. Again.", "You and that spot, huh?" });
+    }
+    if (deaths > 0 && deaths % 25 == 0) return fmt::format("Death number {}. Still going. Respect.", deaths);
+    if (percent < 8) {
+        return pick({ "Didn't even warm up.", "Speedrunning the respawn, I see.", "Bold of you to die there.", "The level hadn't even started yet." });
+    }
+    if (percent >= 85) {
+        return pick({ "So close. That's the worst part.", "Chat definitely saw that.", "Remember that jump. Forever.", "Oh no. Oh no no no." });
+    }
+    return pick({
+        "Bold strategy.",
+        "That spike was there the whole time, you know.",
+        "Have you tried not dying?",
+        "I believe in you. Mostly.",
+        "Incredible. Do it again.",
+        "The level goes to the right, by the way.",
+        "That one's going in the highlight reel.",
+        "Skill issue? Skill issue.",
+        "You blinked, didn't you.",
+    });
+}
+
+std::vector<char const*> const ROBTOP_LINES = {
+    "Hi!", "Nice jump.", "Don't mind me.", "Update soon.", "I'm just watching.",
+    "Wow.", "Keep going!", "Is that a new icon?", "Try the editor sometime.", "Rate the level!",
+};
+
 } // namespace
 
 // ---------------------------------------------------------------- level --
@@ -226,6 +359,25 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         // RGB
         float hue = 0.f;
+
+        // World-space effects (meteors, bouncing icons); cleared every attempt
+        CCNode* fx = nullptr;
+
+        // Meteor shower
+        float meteorTimer = 2.5f;
+        float lastX = -1.f;
+        float vx = 0.f;
+
+        // Double jump
+        CCLabelBMFont* jumpLabel = nullptr;
+
+        // Narrator
+        int deaths = 0;
+        int lastDeathPercent = -100;
+        CCLabelBMFont* narratorLabel = nullptr;
+
+        // RobTop
+        float robTimer = 8.f;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -329,6 +481,31 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->randIcon = icon;
         }
 
+        if (!fields->fx && m_objectLayer) {
+            fields->fx = CCNode::create();
+            m_objectLayer->addChild(fields->fx, 1000);
+        }
+
+        if (isActive("googly-eyes")) {
+            for (auto p : { m_player1, m_player2 }) {
+                if (!p || !p->m_iconSprite || !p->m_iconSprite->getParent()) continue;
+                auto parent = p->m_iconSprite->getParent();
+                if (parent->getChildByID("googly-eyes"_spr)) continue;
+                auto eyes = GooglyEyes::create(p);
+                eyes->setID("googly-eyes"_spr);
+                parent->addChild(eyes, p->m_iconSprite->getZOrder() + 5);
+            }
+        }
+
+        if (isActive("double-jump") && !fields->jumpLabel) {
+            auto label = CCLabelBMFont::create("DOUBLE JUMP", "bigFont.fnt");
+            label->setScale(0.4f);
+            label->setAnchorPoint({ 0.f, 1.f });
+            label->setPosition({ 8.f, win.height - (isActive("shield") ? 24.f : 8.f) });
+            m_uiLayer->addChild(label, 100);
+            fields->jumpLabel = label;
+        }
+
         if (isActive("shield") && !fields->shieldLabel) {
             auto label = CCLabelBMFont::create("SHIELD", "bigFont.fnt");
             label->setScale(0.4f);
@@ -361,6 +538,13 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->invulnerable = 0.f;
         if (fields->shieldLabel) fields->shieldLabel->setColor({ 120, 255, 140 });
         if (isActive("randomizer")) this->pickNextMode();
+        g_dj.ready = true;
+        g_dj.pending = nullptr;
+        g_dj.groundPress = nullptr;
+        if (fields->jumpLabel) fields->jumpLabel->setColor({ 120, 255, 140 });
+        fields->meteorTimer = 2.5f;
+        fields->lastX = -1.f;
+        fields->vx = 0.f;
 
         if (isActive("random-icon")) {
             rollIcons();
@@ -385,6 +569,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
     }
 
     void resetLevel() {
+        if (m_fields->fx) m_fields->fx->removeAllChildren();
         PlayLayer::resetLevel();
         if (m_fields->begun) this->newAttempt();
     }
@@ -400,12 +585,12 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
 
         if (isActive("rgb")) {
-            // Gamer RGB: only your main colour cycles, smoothly; the rest of
-            // the icon stays as it is.
+            // Gamer RGB: only your secondary colour cycles, smoothly; your
+            // main colour stays as it is.
             fields->hue = std::fmod(fields->hue + dt * 0.25f, 1.f);
             for (auto p : { m_player1, m_player2 }) {
                 if (!p) continue;
-                p->setColor(hsv(fields->hue));
+                p->setSecondColor(hsv(fields->hue));
             }
         }
 
@@ -422,6 +607,27 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
 
         if (!m_player1 || m_player1->m_isDead || m_hasCompletedLevel) return;
+
+        if (isActive("double-jump")) this->updateDoubleJump();
+
+        if (isActive("meteors") && dt > 0.f) {
+            float x = m_player1->getPositionX();
+            if (fields->lastX >= 0.f) fields->vx = fields->vx * 0.9f + ((x - fields->lastX) / dt) * 0.1f;
+            fields->lastX = x;
+            fields->meteorTimer -= dt;
+            if (fields->meteorTimer <= 0.f) {
+                fields->meteorTimer = randf(3.5f, 6.f);
+                this->spawnMeteor();
+            }
+        }
+
+        if (isActive("robtop")) {
+            fields->robTimer -= dt;
+            if (fields->robTimer <= 0.f) {
+                fields->robTimer = randf(14.f, 22.f);
+                this->showRobTop();
+            }
+        }
 
         if (isActive("randomizer")) {
             fields->randTimer += dt;
@@ -470,7 +676,200 @@ class $modify(WYRPlayLayer, PlayLayer) {
                 return;
             }
         }
+        bool wasAlive = player && !player->m_isDead;
         PlayLayer::destroyPlayer(player, object);
+        if (fields->begun && wasAlive && player->m_isDead) this->onDeath(player);
+    }
+
+    void onDeath(PlayerObject* player) {
+        auto fields = m_fields.self();
+        if (isActive("bouncy-death")) this->spawnBounce(player);
+        if (isActive("narrator")) {
+            int percent = static_cast<int>(this->getCurrentPercent());
+            fields->deaths++;
+            this->narrate(narratorLine(percent, fields->deaths, fields->lastDeathPercent));
+            fields->lastDeathPercent = percent;
+        }
+    }
+
+    // ------------------------------------------------- double jump --
+
+    void updateDoubleJump() {
+        // Learn how strong GD's own jump is from your last ground jump, so the
+        // air jump matches it (mini, gravity, speed all included).
+        if (auto p = g_dj.groundPress) {
+            if (!p->m_isOnGround && std::abs(p->m_yVelocity) > 1.0) g_dj.jumpVel = std::abs(p->m_yVelocity);
+            g_dj.groundPress = nullptr;
+        }
+        auto p = g_dj.pending;
+        g_dj.pending = nullptr;
+        if (!p || !g_dj.ready || g_dj.jumpVel <= 0.0) return;
+        // an orb took the press, you landed, or you're no longer a cube
+        if (p->m_isDead || p->m_isOnGround || p->m_ringJumpedSincePress || currentMode(p) != Cube) return;
+        p->m_yVelocity = g_dj.jumpVel * (p->m_isUpsideDown ? -1.0 : 1.0);
+        g_dj.ready = false;
+        if (m_fields->jumpLabel) m_fields->jumpLabel->setColor({ 110, 110, 110 });
+        if (auto fx = m_fields->fx) burst(fx, posIn(fx, p), { 1.f, 1.f, 1.f, 0.85f }, 16.f);
+    }
+
+    // ---------------------------------------------- meteor shower --
+
+    void spawnMeteor() {
+        auto fields = m_fields.self();
+        auto fx = fields->fx;
+        if (!fx) return;
+        float const lead = 1.4f;
+        auto p = posIn(fx, m_player1);
+        CCPoint target = { p.x + std::max(0.f, fields->vx) * lead, p.y };
+        if (fields->vx < 30.f) target.x += randf(-110.f, 110.f); // standing still / platformer
+        target.x += randf(-20.f, 20.f);
+
+        // Shadow grows where it will land.
+        auto shadow = CCDrawNode::create();
+        shadow->drawDot({ 0.f, 0.f }, 18.f, { 0.f, 0.f, 0.f, 0.45f });
+        shadow->drawDot({ 0.f, 0.f }, 9.f, { 0.6f, 0.f, 0.f, 0.5f });
+        shadow->setPosition(target);
+        shadow->setScale(0.15f);
+        shadow->setScaleY(0.06f);
+        fx->addChild(shadow, 1);
+        shadow->runAction(CCSpawn::create(CCScaleTo::create(lead, 1.f, 0.45f), nullptr));
+
+        // The meteor: layered solid dots with a short tail.
+        auto rock = CCNode::create();
+        auto body = CCDrawNode::create();
+        for (int i = 3; i >= 1; i--) {
+            float t = i / 3.f;
+            body->drawDot({ 9.f * i, 12.f * i }, 9.f - 2.f * i, { 1.f, 0.45f + 0.15f * t, 0.1f, 0.55f - 0.15f * i });
+        }
+        body->drawDot({ 0.f, 0.f }, 13.f, { 0.55f, 0.15f, 0.05f, 1.f });
+        body->drawDot({ 0.f, 0.f }, 10.f, { 1.f, 0.5f, 0.1f, 1.f });
+        body->drawDot({ -2.f, -2.f }, 5.5f, { 1.f, 0.9f, 0.5f, 1.f });
+        rock->addChild(body);
+        rock->setPosition(target + CCPoint { 170.f, 430.f });
+        fx->addChild(rock, 5);
+
+        auto self = this;
+        rock->runAction(CCSequence::create(
+            CCEaseIn::create(CCMoveTo::create(lead, target), 1.6f),
+            CallFuncExt::create([self, target, shadow, fx] {
+                burst(fx, target, { 1.f, 0.55f, 0.1f, 0.9f }, 30.f);
+                shadow->removeFromParent();
+                for (auto pl : { self->m_player1, self->m_player2 }) {
+                    if (!pl || pl->m_isDead || self->m_hasCompletedLevel) continue;
+                    if (ccpDistance(posIn(fx, pl), target) < 26.f) self->meteorHit(pl);
+                }
+            }),
+            CCRemoveSelf::create(),
+            nullptr
+        ));
+    }
+
+    void meteorHit(PlayerObject* player) {
+        auto fields = m_fields.self();
+        if (isActive("shield")) {
+            if (fields->invulnerable > 0.f) return;
+            if (fields->shieldReady) {
+                fields->shieldReady = false;
+                fields->invulnerable = 0.8f;
+                if (fields->shieldLabel) fields->shieldLabel->setColor({ 110, 110, 110 });
+                this->shieldFlash();
+                return;
+            }
+        }
+        this->destroyPlayer(player, nullptr);
+    }
+
+    // ----------------------------------------------- bouncy death --
+
+    void spawnBounce(PlayerObject* player) {
+        auto fx = m_fields->fx;
+        if (!fx) return;
+        auto gm = GameManager::get();
+        bool random = g_icons.valid && isActive("random-icon");
+        auto icon = SimplePlayer::create(random ? g_icons.cube : gm->getPlayerFrame());
+        icon->setColor(random ? g_icons.color1 : gm->colorForIdx(gm->getPlayerColor()));
+        icon->setSecondColor(random ? g_icons.color2 : gm->colorForIdx(gm->getPlayerColor2()));
+        icon->setScale(player->m_vehicleSize);
+        icon->setPosition(posIn(fx, player));
+        fx->addChild(icon, 10);
+        float dir = player->m_isGoingLeft ? -1.f : 1.f;
+        icon->runAction(CCSequence::create(
+            CCSpawn::create(
+                CCJumpBy::create(1.1f, { 120.f * dir, 0.f }, 55.f, 3),
+                CCRotateBy::create(1.1f, 720.f * dir),
+                nullptr
+            ),
+            CCScaleTo::create(0.15f, 0.f),
+            CCRemoveSelf::create(),
+            nullptr
+        ));
+    }
+
+    // --------------------------------------------------- narrator --
+
+    void narrate(std::string const& line) {
+        auto fields = m_fields.self();
+        if (fields->narratorLabel) fields->narratorLabel->removeFromParent();
+        auto win = CCDirector::get()->getWinSize();
+        auto label = CCLabelBMFont::create(line.c_str(), "bigFont.fnt");
+        float w = label->getContentSize().width;
+        label->setScale(std::min(0.5f, (win.width - 60.f) / std::max(1.f, w)));
+        label->setPosition({ win.width / 2.f, win.height - 62.f });
+        label->setOpacity(0);
+        m_uiLayer->addChild(label, 95);
+        fields->narratorLabel = label;
+        label->runAction(CCSequence::create(
+            CCDelayTime::create(0.15f),
+            CCFadeIn::create(0.15f),
+            CCDelayTime::create(1.8f),
+            CCFadeOut::create(0.3f),
+            nullptr
+        ));
+    }
+
+    // ----------------------------------------------------- robtop --
+
+    void showRobTop() {
+        auto spr = CCSprite::create("robtop.png"_spr);
+        if (!spr) return;
+        auto win = CCDirector::get()->getWinSize();
+        bool left = randInt(0, 1) == 0;
+
+        auto node = CCNode::create();
+        spr->setScale(105.f / spr->getContentSize().height);
+        spr->setAnchorPoint({ 0.5f, 0.f });
+        node->addChild(spr);
+
+        // Speech bubble, toward the middle of the screen.
+        auto text = CCLabelBMFont::create(ROBTOP_LINES[randInt(0, static_cast<int>(ROBTOP_LINES.size()) - 1)], "bigFont.fnt");
+        text->setScale(0.38f);
+        auto ts = text->getScaledContentSize();
+        auto bubble = CCNode::create();
+        if (auto bg = NineSlice::create("square02b_001.png", { 0, 0, 80, 80 })) {
+            bg->setContentSize({ ts.width + 18.f, ts.height + 12.f });
+            bg->setColor({ 0, 0, 0 });
+            bg->setOpacity(190);
+            bg->setAnchorPoint({ 0.5f, 0.5f });
+            bubble->addChild(bg);
+        }
+        bubble->addChild(text);
+        float bx = (left ? 1.f : -1.f) * (40.f + ts.width / 2.f);
+        bubble->setPosition({ bx, 100.f });
+        bubble->setScale(0.f);
+        node->addChild(bubble, 1);
+
+        float x = left ? 62.f : win.width - 62.f;
+        node->setPosition({ x, -110.f });
+        m_uiLayer->addChild(node, 80);
+        node->runAction(CCSequence::create(
+            CCEaseBackOut::create(CCMoveTo::create(0.35f, { x, -6.f })),
+            CCDelayTime::create(2.4f),
+            CCEaseIn::create(CCMoveTo::create(0.3f, { x, -115.f }), 2.f),
+            CCRemoveSelf::create(),
+            nullptr
+        ));
+        bubble->runAction(CCSequence::create(CCDelayTime::create(0.3f), CCEaseBackOut::create(CCScaleTo::create(0.2f, 1.f)), nullptr));
+        playSound("chest07.ogg");
     }
 
     void shieldFlash() {
@@ -551,6 +950,14 @@ class $modify(WYRBaseGameLayer, GJBaseGameLayer) {
 // ------------------------------------------------------- random icon --
 
 class $modify(WYRPlayerObject, PlayerObject) {
+    bool pushButton(PlayerButton button) {
+        if (button == PlayerButton::Jump && isActive("double-jump") && isPlayLayerPlayer(this) && !m_isDead && currentMode(this) == Cube) {
+            if (m_isOnGround) g_dj.groundPress = this;
+            else if (g_dj.ready) g_dj.pending = this;
+        }
+        return PlayerObject::pushButton(button);
+    }
+
     bool swapIcons() {
         return g_icons.valid && isActive("random-icon") && isPlayLayerPlayer(this);
     }

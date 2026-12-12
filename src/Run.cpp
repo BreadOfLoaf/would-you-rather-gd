@@ -17,17 +17,23 @@ std::vector<Option> const& allOptions() {
         { "start-wave", "Start As Wave", "Every level starts in wave.", Kind::Curse, false, "randomizer" },
         { "ship-wave", "Ships Become Waves", "Every ship portal turns you into a wave instead.", Kind::Curse },
         { "lying-progress", "Lying Progress Bar", "The percentage lies to you. A lot.", Kind::Curse },
+        { "meteors", "Meteor Shower", "Meteors rain down on the level. Watch for their shadows.", Kind::Curse },
 
         // ------------------------------------------------- blessings --
         { "shield", "Shield", "Survive one hit every attempt.", Kind::Blessing },
         { "cleanse", "Cleanse", "Remove one curse of your choice.", Kind::Blessing, true },
         { "reroll", "Reroll", "Reroll one future Would You Rather.", Kind::Blessing, true },
+        { "double-jump", "Double Jump", "Jump once in mid-air as a cube, every attempt.", Kind::Blessing },
 
         // ----------------------------------------------------- chaos --
         { "random-icon", "Random Icon", "A random icon every death (your real icon is safe).", Kind::Chaos },
         { "hitboxes", "Hitboxes On", "See every hitbox, all the time.", Kind::Chaos },
         { "rgb", "RGB Mode", "Your icon cycles through the rainbow.", Kind::Chaos },
         { "crowd", "Crowd Cheers", "A crowd cheers every time you beat a level.", Kind::Chaos },
+        { "googly-eyes", "Googly Eyes", "Your icon gets googly eyes. That's it.", Kind::Chaos },
+        { "narrator", "Backseat Narrator", "Someone has opinions about every death.", Kind::Chaos },
+        { "bouncy-death", "Bouncy Death", "When you die, your icon bounces away.", Kind::Chaos },
+        { "robtop", "RobTop Pops Up", "RobTop drops by now and then to say hi.", Kind::Chaos },
     };
     return options;
 }
