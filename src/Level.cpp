@@ -199,7 +199,14 @@ constexpr float RANDOMIZE_EVERY = 10.f;
 
 // Position of a player in another node's space.
 CCPoint posIn(CCNode* node, PlayerObject* p) {
-    return node->convertToNodeSpace(p->getParent()->convertToWorldSpace(p->getPosition()));
+    auto parent = p ? p->getParent() : nullptr;
+    if (!node || !parent) return p ? p->getPosition() : CCPoint {};
+    return node->convertToNodeSpace(parent->convertToWorldSpace(p->getPosition()));
+}
+
+// The second player exists even outside dual mode, but isn't in the level.
+bool inLevel(PlayerObject* p) {
+    return p && p->getParent() && p->isVisible();
 }
 
 // A quick solid burst (scale up, then vanish). Solid dots only: thin
@@ -821,7 +828,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
                 burst(fx, target, { 1.f, 0.55f, 0.1f, 0.9f }, 30.f);
                 shadow->removeFromParent();
                 for (auto pl : { self->m_player1, self->m_player2 }) {
-                    if (!pl || pl->m_isDead || self->m_hasCompletedLevel) continue;
+                    if (!inLevel(pl) || pl->m_isDead || self->m_hasCompletedLevel) continue;
                     if (ccpDistance(posIn(fx, pl), target) < 26.f) self->meteorHit(pl);
                 }
             }),
