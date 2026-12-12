@@ -19,7 +19,7 @@ std::vector<Option> const& allOptions() {
         { "lying-progress", "Lying Progress Bar", "The percentage lies to you. A lot.", Kind::Curse },
         { "meteors", "Meteor Shower", "Meteors rain down on the level. Watch for their shadows.", Kind::Curse },
         { "snacks", "Snack Run", "Snacks float ahead of you. Miss 3 in one attempt and you starve.", Kind::Curse },
-        { "chaser", "The Chaser", "Something is following you. It gets closer the longer you live.", Kind::Curse },
+        { "chaser", "The Monster", "Something is following you. It gets closer the longer you live.", Kind::Curse },
 
         // ------------------------------------------------- blessings --
         { "shield", "Shield", "Survive one hit. Recharges 30 seconds after use.", Kind::Blessing },

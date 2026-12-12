@@ -465,6 +465,22 @@ CCNode* makeChaser(CCNode*& jaw) {
     return root;
 }
 
+// GD's own monster decoration objects (from the game's sheets), coloured
+// like they are by default in the editor: black body, white details.
+// 918 = big jaw monster, 2012 = round spiky smiley.
+CCNode* gdMonster(int key, float height) {
+    auto obj = GameObject::createWithKey(key);
+    if (!obj) return nullptr;
+    obj->setObjectColor({ 0, 0, 0 });
+    obj->setChildColor({ 255, 255, 255 });
+    float h = obj->getContentSize().height;
+    if (h > 1.f) obj->setScale(height / h);
+    auto root = CCNode::create();
+    root->addChild(obj);
+    root->setContentSize({ obj->getContentSize().width * obj->getScale(), height });
+    return root;
+}
+
 // ----------------------------------------------------------- narrator --
 
 std::string narratorLine(int percent, int deaths, int lastPercent) {
@@ -578,6 +594,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         // Chaser
         CCNode* chaser = nullptr;
         CCNode* chaserJaw = nullptr;
+        float chaserW = 160.f;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -727,6 +744,13 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
 
         if (isActive("spikey-friend") && !fields->buddy && fields->persist) {
+            if (auto friendly = gdMonster(2012, 26.f)) {
+                friendly->setPosition(posIn(fields->persist, m_player1) + CCPoint { -30.f, 40.f });
+                fields->persist->addChild(friendly, 2);
+                fields->buddy = friendly;
+            }
+        }
+        if (isActive("spikey-friend") && !fields->buddy && fields->persist) {
             auto buddy = CCDrawNode::create();
             CCPoint outer[3] = { { -11.f, -9.f }, { 11.f, -9.f }, { 0.f, 13.f } };
             buddy->drawPolygon(outer, 3, { 0.f, 0.f, 0.f, 1.f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
@@ -749,8 +773,15 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
 
         if (isActive("chaser") && !fields->chaser) {
-            fields->chaser = makeChaser(fields->chaserJaw);
-            fields->chaser->setPosition({ -140.f, win.height / 2.f });
+            if (auto monster = gdMonster(918, 170.f)) {
+                fields->chaser = monster;
+                fields->chaserW = std::max(80.f, monster->getContentSize().width);
+            }
+            else {
+                fields->chaser = makeChaser(fields->chaserJaw); // fallback
+                fields->chaserW = 160.f;
+            }
+            fields->chaser->setPosition({ -fields->chaserW, win.height / 2.f });
             m_uiLayer->addChild(fields->chaser, 50);
         }
     }
@@ -808,7 +839,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         if (fields->chaser) {
             fields->chaser->stopAllActions();
-            fields->chaser->setPositionX(-140.f);
+            fields->chaser->setPositionX(-fields->chaserW);
+            fields->chaser->setScaleY(1.f);
         }
 
         if (isActive("random-icon")) {
@@ -1274,8 +1306,13 @@ class $modify(WYRPlayLayer, PlayLayer) {
         // creeps in over 45 seconds, never fully on screen
         float closeness = std::min(1.f, fields->attemptTime / 45.f);
         float t = fields->attemptTime;
-        chaser->setPosition({ -140.f + 95.f * closeness + 6.f * std::sin(t * 1.7f), win.height / 2.f + 14.f * std::sin(t * 1.1f) });
+        // hidden just off the left edge -> a bit over half of it on screen
+        float w = fields->chaserW;
+        float x = -w * 0.6f + w * 0.85f * closeness;
+        chaser->setPosition({ x + 6.f * std::sin(t * 1.7f), win.height / 2.f + 14.f * std::sin(t * 1.1f) });
         chaser->setRotation(4.f * std::sin(t * 2.3f));
+        // breathing / chomping squash when there's no jaw to move
+        if (!fields->chaserJaw) chaser->setScaleY(1.f + 0.05f * std::sin(t * 6.f));
         if (fields->chaserJaw) fields->chaserJaw->setPositionY(-14.f - 8.f * (0.5f + 0.5f * std::sin(t * 6.f)));
     }
 
