@@ -412,7 +412,27 @@ struct Snack {
     CCPoint pos;
 };
 
+// GD's pixel item collectibles (first page of the collectibles tab), with a
+// colour each. Pixel items 4401-4412: potions, keys, round items, bones,
+// mushroom, orb.
+struct SnackItem { int key; ccColor3B color; };
+SnackItem const SNACK_ITEMS[] = {
+    { 4401, { 255, 80, 110 } }, { 4402, { 90, 170, 255 } }, { 4403, { 255, 210, 60 } },
+    { 4404, { 255, 210, 60 } }, { 4405, { 255, 210, 60 } }, { 4406, { 120, 255, 200 } },
+    { 4407, { 255, 150, 60 } }, { 4408, { 200, 120, 255 } }, { 4409, { 245, 240, 225 } },
+    { 4410, { 255, 90, 80 } }, { 4411, { 245, 240, 225 } }, { 4412, { 120, 220, 255 } },
+};
+
 CCNode* makeSnack() {
+    auto const& item = SNACK_ITEMS[randInt(0, static_cast<int>(std::size(SNACK_ITEMS)) - 1)];
+    if (auto obj = GameObject::createWithKey(item.key)) {
+        obj->setObjectColor(item.color);
+        obj->setChildColor({ 255, 255, 255 });
+        auto root = CCNode::create();
+        root->addChild(obj);
+        return root;
+    }
+    // fallback: drawn cookie / candy
     auto node = CCDrawNode::create();
     if (randInt(0, 1) == 0) {
         // cookie
