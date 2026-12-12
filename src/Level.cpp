@@ -211,18 +211,26 @@ bool inLevel(PlayerObject* p) {
 
 // A quick solid burst (scale up, then vanish). Solid dots only: thin
 // CCDrawNode shapes render badly.
+// GD's own pulse effect (the one orbs and portals use).
+CCCircleWave* wave(CCNode* parent, CCPoint pos, ccColor3B color, float from, float to, float duration, bool outline, int lineWidth = 4) {
+    if (!parent || typeinfo_cast<CCSpriteBatchNode*>(parent)) return nullptr; // batch nodes only take sprites
+    auto w = CCCircleWave::create(from, to, duration, false, true);
+    if (!w) return nullptr;
+    w->m_color = color;
+    if (outline) {
+        w->m_circleMode = CircleMode::Outline;
+        w->m_lineWidth = lineWidth;
+    }
+    w->setPosition(pos);
+    parent->addChild(w, 20);
+    return w;
+}
+
+// A flash plus an expanding ring, in GD's style.
 void burst(CCNode* parent, CCPoint pos, ccColor4F color, float radius) {
-    auto dot = CCDrawNode::create();
-    dot->drawDot({ 0.f, 0.f }, radius, color);
-    dot->setPosition(pos);
-    dot->setScale(0.2f);
-    parent->addChild(dot, 20);
-    dot->runAction(CCSequence::create(
-        CCEaseOut::create(CCScaleTo::create(0.12f, 1.25f), 2.f),
-        CCScaleTo::create(0.15f, 0.f),
-        CCRemoveSelf::create(),
-        nullptr
-    ));
+    ccColor3B c { static_cast<GLubyte>(color.r * 255), static_cast<GLubyte>(color.g * 255), static_cast<GLubyte>(color.b * 255) };
+    wave(parent, pos, c, radius * 0.3f, radius * 1.1f, 0.25f, false);
+    wave(parent, pos, c, radius * 0.5f, radius * 2.f, 0.4f, true);
 }
 
 // ---------------------------------------------------------- abilities --
@@ -531,6 +539,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         // Shield
         AbilityHud shield;
         float invulnerable = 0.f;
+        float shieldPulse = 0.f;
 
         // Lying progress bar
         float lieTimer = 0.f;
@@ -911,6 +920,15 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (!m_player1 || m_player1->m_isDead || m_hasCompletedLevel) return;
 
         fields->shield.tick(dt);
+        if (isActive("shield") && fields->shield.ready()) {
+            fields->shieldPulse -= dt;
+            if (fields->shieldPulse <= 0.f && m_player1->getParent()) {
+                fields->shieldPulse = 0.9f;
+                if (auto w = wave(m_player1->getParent(), m_player1->getPosition(), { 120, 255, 255 }, 16.f, 26.f, 0.9f, true, 3)) {
+                    w->followObject(m_player1, false);
+                }
+            }
+        }
         fields->jump.tick(dt);
         if (isActive("double-jump")) this->updateDoubleJump();
 
@@ -1062,9 +1080,19 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fx->addChild(shadow, 1);
         shadow->runAction(CCSpawn::create(CCScaleTo::create(lead, 1.f, 0.45f), nullptr));
 
-        // The meteor: layered solid dots with a short tail.
+        // The meteor: GD's own fireball object, pointed along its fall.
         auto rock = CCNode::create();
+        CCPoint const start = target + CCPoint { 170.f, 430.f };
+        if (auto fireball = GameObject::createWithKey(1582)) {
+            fireball->setObjectColor({ 255, 110, 20 });
+            fireball->setChildColor({ 255, 220, 80 });
+            fireball->setScale(1.3f);
+            auto travel = target - start;
+            fireball->setRotation(-std::atan2(travel.y, travel.x) * 180.f / 3.14159f);
+            rock->addChild(fireball);
+        }
         auto body = CCDrawNode::create();
+        if (!rock->getChildrenCount()) {
         for (int i = 3; i >= 1; i--) {
             float t = i / 3.f;
             body->drawDot({ 9.f * i, 12.f * i }, 9.f - 2.f * i, { 1.f, 0.45f + 0.15f * t, 0.1f, 0.55f - 0.15f * i });
@@ -1073,7 +1101,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
         body->drawDot({ 0.f, 0.f }, 10.f, { 1.f, 0.5f, 0.1f, 1.f });
         body->drawDot({ -2.f, -2.f }, 5.5f, { 1.f, 0.9f, 0.5f, 1.f });
         rock->addChild(body);
-        rock->setPosition(target + CCPoint { 170.f, 430.f });
+        } // fallback rock if GD couldn't make the fireball
+        rock->setPosition(start);
         fx->addChild(rock, 5);
 
         auto self = this;
@@ -1081,6 +1110,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             CCEaseIn::create(CCMoveTo::create(lead, target), 1.6f),
             CallFuncExt::create([self, target, shadow, fx] {
                 burst(fx, target, { 1.f, 0.55f, 0.1f, 0.9f }, 30.f);
+                wave(fx, target, { 255, 230, 120 }, 5.f, 70.f, 0.5f, true, 6);
                 shadow->removeFromParent();
                 for (auto pl : { self->m_player1, self->m_player2 }) {
                     if (!inLevel(pl) || pl->m_isDead || self->m_hasCompletedLevel) continue;
@@ -1427,6 +1457,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
     }
 
     void shieldFlash() {
+        if (auto parent = m_player1 ? m_player1->getParent() : nullptr) {
+            for (auto [from, to, dur, outline] : { std::tuple { 10.f, 45.f, 0.3f, false }, std::tuple { 20.f, 90.f, 0.5f, true } }) {
+                if (auto w = wave(parent, m_player1->getPosition(), { 120, 255, 255 }, from, to, dur, outline, 6)) w->followObject(m_player1, false);
+            }
+        }
         auto win = CCDirector::get()->getWinSize();
         auto flash = CCLayerColor::create({ 120, 255, 255, 140 }, win.width, win.height);
         m_uiLayer->addChild(flash, 90);
