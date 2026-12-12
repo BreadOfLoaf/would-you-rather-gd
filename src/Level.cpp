@@ -4,6 +4,7 @@
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/GameStatsManager.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 
 #include <Geode/ui/NineSlice.hpp>
@@ -154,6 +155,19 @@ int iconIdFor(int mode) {
         default: return gm->getPlayerFrame();
     }
 }
+
+// GD's portal particles (plist, start colour, end colour) per gamemode.
+struct PortalFx { char const* plist; ccColor4F start; ccColor4F end; bool recolor; };
+PortalFx const PORTAL_FX[ModeCount] = {
+    { "portalEffect03.plist", {}, {}, false },                                                  // cube
+    { "portalEffect04.plist", {}, {}, false },                                                  // ship
+    { "portalEffect02.plist", { 1.f, 0.392f, 0.f, 1.f }, { 1.f, 0.392f, 0.f, 1.f }, true },     // ball
+    { "portalEffect02.plist", { 1.f, 0.784f, 0.f, 1.f }, { 1.f, 0.392f, 0.f, 1.f }, true },     // ufo
+    { "portalEffect02.plist", { 0.f, 0.784f, 1.f, 1.f }, { 0.f, 0.392f, 1.f, 1.f }, true },     // wave
+    { "portalEffect02.plist", { 0.588f, 0.588f, 0.588f, 1.f }, { 0.196f, 0.196f, 0.294f, 1.f }, true }, // robot
+    { "portalEffect02.plist", { 0.784f, 0.f, 1.f, 1.f }, { 0.784f, 0.f, 1.f, 1.f }, true },     // spider
+    { "portalEffect02.plist", { 1.f, 1.f, 0.f, 1.f }, { 1.f, 0.784f, 0.f, 1.f }, true },        // swing
+};
 
 // Portals made for switching, kept alive while the level uses them.
 Ref<CCArray> g_portals;
@@ -326,13 +340,28 @@ struct DoubleJump {
 };
 DoubleJump g_dj;
 
+// Random Orbs: a press waiting to be checked against the fake orbs.
+PlayerObject* g_orbPress = nullptr;
+
+// GD's cube jump if we haven't measured one yet.
+double jumpVelocity(PlayerObject* p) {
+    if (g_dj.jumpVel > 0.0) return g_dj.jumpVel;
+    return 11.180032 * (p && p->m_vehicleSize < 1.f ? 0.8 : 1.0);
+}
+
+struct FakeOrb { CCNode* node; CCPoint pos; int type; bool used; };
 struct FakePortal { CCNode* node; CCPoint pos; int mode; bool passed; bool isReturn; };
 struct Hop { Ref<GameObject> obj; CCPoint base; float t; };
-struct Chomp { CCNode* node; GameObject* obj; CCPoint pos; float t; bool bit; };
 
 // Orb kinds Random Orbs uses: GD object, and what it does.
 enum OrbType { YellowOrb, PinkOrb, BlueOrb, OrbTypeCount };
 int const ORB_KEYS[OrbTypeCount] = { 36, 141, 84 };
+// GD's particle colours for each orb (start, end).
+ccColor4F const ORB_PARTICLES[OrbTypeCount][2] = {
+    { { 1.f, 0.784f, 0.196f, 1.f }, { 1.f, 0.392f, 0.098f, 1.f } },
+    { { 1.f, 0.392f, 1.f, 1.f }, { 1.f, 0.f, 0.686f, 1.f } },
+    { { 0.f, 1.f, 1.f, 1.f }, { 0.f, 0.49f, 1.f, 1.f } },
+};
 
 // -------------------------------------------------------- googly eyes --
 
@@ -557,6 +586,7 @@ std::vector<char const*> const ROBTOP_LINES = {
 class $modify(WYRPlayLayer, PlayLayer) {
     struct Fields {
         bool begun = false;
+        int savedAttempts = 0; // the level's real attempt count, put back after every restart
 
         // Gamemode randomizer
         float randTimer = 0.f;
@@ -636,8 +666,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         GameObject* chaserObj = nullptr;
 
         // Random orbs
-        std::vector<Ref<GameObject>> orbs;     // real orbs in the level right now
-        std::vector<Ref<GameObject>> orbPool;  // taken out again, reused later
+        std::vector<FakeOrb> orbs;
         float orbTimer = 3.f;
 
         // Where the next ability name goes (top left)
@@ -650,10 +679,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         // Jumping spikes
         std::vector<Hop> hops;
         float hopTimer = 2.f;
-
-        // Chomp monsters
-        std::vector<Chomp> chomps;
-        float chompTimer = 4.f;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -661,11 +686,13 @@ class $modify(WYRPlayLayer, PlayLayer) {
         g_portals = nullptr;
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
 
-        if (freestyle()) {
-            // Safe mode: GD treats the run like start-pos testing, so no
-            // progress, completions, coins or stars get saved.
-            m_isTestMode = true;
-            auto label = CCLabelBMFont::create("Freestyle - Safe Mode", "goldFont.fnt");
+        // Always safe mode: GD treats every level like start-pos testing, so
+        // no progress, completions, coins or stars get saved. Attempts and
+        // stats are kept out too (see resetLevel and the stats hook).
+        m_fields->savedAttempts = m_level ? m_level->m_attempts.value() : 0;
+        m_isTestMode = true;
+        {
+            auto label = CCLabelBMFont::create("Would You Rather - Safe Mode", "goldFont.fnt");
             label->setScale(0.45f);
             label->setAnchorPoint({ 0.f, 0.f });
             label->setPosition({ 6.f, 4.f });
@@ -925,14 +952,13 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
         fields->buddyTimer = randf(8.f, 14.f);
 
-        // (real orbs were taken out in resetLevel)
+        fields->orbs.clear();    // these nodes live in fx too
+        g_orbPress = nullptr;
         fields->orbTimer = randf(2.f, 4.f);
         fields->portals.clear();
         fields->portalTimer = randf(5.f, 8.f);
         fields->hops.clear();    // positions were put back in resetLevel
         fields->hopTimer = 2.f;
-        fields->chomps.clear();
-        fields->chompTimer = randf(3.f, 5.f);
 
         fields->snacks.clear(); // their nodes live in fx, cleared on reset
         fields->snackTimer = 2.f;
@@ -973,8 +999,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (m_fields->fx) m_fields->fx->removeAllChildren();
         this->restoreHazards();
         this->landHops();
-        this->clearOrbs();
         PlayLayer::resetLevel();
+        if (m_level) m_level->m_attempts = m_fields->savedAttempts; // don't count attempts
         if (m_fields->begun) this->newAttempt();
     }
 
@@ -1024,7 +1050,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }
         }
         fields->jump.tick(dt);
-        if (isActive("double-jump")) this->updateDoubleJump();
+        if (isActive("double-jump") || isActive("random-orbs")) this->updateDoubleJump();
 
         if (isActive("meteors") && dt > 0.f) {
             float x = m_player1->getPositionX();
@@ -1047,7 +1073,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (isActive("random-orbs")) this->updateOrbs(dt);
         if (isActive("random-portals")) this->updatePortals(dt);
         if (isActive("jumping-spikes")) this->updateHops(dt);
-        if (isActive("chomp-monsters")) this->updateChomps(dt);
 
         if (isActive("robtop")) {
             fields->robTimer -= dt;
@@ -1457,27 +1482,62 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     // ------------------------------------------------ random orbs --
 
-    // Real GD orbs, added to the running level the same way GD adds its own
-    // end portal (start position + section + object list). They're taken
-    // out again on restart and reused, so the level never grows much.
+    // GD orbs drawn in the effects layer. They aren't real level objects
+    // (adding those mid-level isn't safe), so the press is handled here.
     void updateOrbs(float dt) {
         auto fields = m_fields.self();
-        auto p = m_player1->getPosition();
+        auto fx = fields->fx;
+        if (!fx) return;
+        auto p = posIn(fx, m_player1);
         float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
 
         fields->orbTimer -= dt;
         if (fields->orbTimer <= 0.f) {
             fields->orbTimer = randf(2.5f, 4.5f);
-            float up = m_player1->m_isUpsideDown ? -1.f : 1.f;
-            CCPoint pos { p.x + dir * randf(380.f, 460.f), p.y + up * randf(25.f, 55.f) };
-            this->spawnOrb(ORB_KEYS[randInt(0, OrbTypeCount - 1)], pos);
+            int type = randInt(0, OrbTypeCount - 1);
+            if (auto obj = GameObject::createWithKey(ORB_KEYS[type])) {
+                auto node = CCNode::create();
+                // GD's own orb particles, in the orb's colours
+                if (auto parts = CCParticleSystemQuad::create("ringEffect.plist", false)) {
+                    auto const& c = ORB_PARTICLES[type];
+                    parts->setPositionType(kCCPositionTypeGrouped);
+                    parts->setStartColor(c[0]);
+                    parts->setEndColor(c[1]);
+                    node->addChild(parts, -1);
+                }
+                obj->setTag(1);
+                node->addChild(obj);
+                float up = m_player1->m_isUpsideDown ? -1.f : 1.f;
+                CCPoint pos { p.x + dir * randf(240.f, 320.f), p.y + up * randf(25.f, 55.f) };
+                node->setPosition(pos);
+                node->setScale(0.f);
+                fx->addChild(node, 8);
+                node->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
+                wave(fx, pos, { 255, 255, 255 }, 4.f, 26.f, 0.35f, true, 3);
+                fields->orbs.push_back({ node, pos, type, false });
+            }
         }
 
-        // Orbs far behind you go back in the pool.
+        // Real orbs pulse to the music.
+        float beat = std::clamp(m_player1->m_audioScale, 0.f, 1.f);
+        for (auto& o : fields->orbs) {
+            if (o.used) continue;
+            if (auto obj = o.node->getChildByTag(1)) obj->setScale(0.8f + 0.35f * beat);
+        }
+
+        // A press this frame: use the first orb you're touching, like GD does.
+        auto press = g_orbPress;
+        g_orbPress = nullptr;
         auto& orbs = fields->orbs;
         for (size_t i = 0; i < orbs.size();) {
-            if ((p.x - static_cast<float>(orbs[i]->m_positionX)) * dir > 300.f) {
-                this->retireOrb(orbs[i]);
+            auto& o = orbs[i];
+            if (press == m_player1 && !o.used && ccpDistance(p, o.pos) < 30.f) {
+                o.used = true;
+                press = nullptr;
+                this->useOrb(m_player1, o);
+            }
+            if ((p.x - o.pos.x) * dir > 200.f) { // long behind you
+                o.node->removeFromParent();
                 orbs.erase(orbs.begin() + i);
                 continue;
             }
@@ -1485,52 +1545,26 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
     }
 
-    void spawnOrb(int key, CCPoint pos) {
-        auto fields = m_fields.self();
-        Ref<GameObject> obj;
-        auto& pool = fields->orbPool;
-        auto it = std::find_if(pool.begin(), pool.end(), [key](Ref<GameObject> const& o) { return o->m_objectID == key; });
-        if (it != pool.end()) {
-            // Reuse one we added before (it's still in GD's object list).
-            obj = *it;
-            pool.erase(it);
-            obj->resetObject();
-            obj->setStartPos(pos);
-            obj->setPosition(pos);
-            this->addToSection(obj);
+    void useOrb(PlayerObject* pl, FakeOrb& o) {
+        double v = jumpVelocity(pl);
+        switch (o.type) {
+            case YellowOrb:
+                pl->m_yVelocity = v * (pl->m_isUpsideDown ? -1.0 : 1.0);
+                break;
+            case PinkOrb:
+                pl->m_yVelocity = v * 0.72 * (pl->m_isUpsideDown ? -1.0 : 1.0);
+                break;
+            case BlueOrb:
+                pl->flipGravity(!pl->m_isUpsideDown, true);
+                pl->m_yVelocity = v * 0.4 * (pl->m_isUpsideDown ? -1.0 : 1.0);
+                break;
+            default: break;
         }
-        else {
-            obj = GameObject::createWithKey(key);
-            if (!obj) return;
-            obj->setStartPos(pos);
-            obj->setPosition(pos);
-            // Share colours with the level's own orbs, if it has any.
-            if (m_objects) {
-                for (auto other : CCArrayExt<GameObject*>(m_objects)) {
-                    if (other && other->m_objectID == key && other != obj) {
-                        obj->m_mainColorKeyIndex = other->m_mainColorKeyIndex;
-                        obj->m_detailColorKeyIndex = other->m_detailColorKeyIndex;
-                        break;
-                    }
-                }
-            }
-            this->addObject(obj);
-        }
-        fields->orbs.push_back(obj);
-    }
-
-    void retireOrb(GameObject* obj) {
-        if (!obj) return;
-        this->removeObjectFromSection(obj);
-        obj->deactivateObject(true);
-        obj->setVisible(false);
-        m_fields->orbPool.push_back(obj);
-    }
-
-    void clearOrbs() {
-        auto fields = m_fields.self();
-        for (auto& obj : fields->orbs) this->retireOrb(obj);
-        fields->orbs.clear();
+        pl->m_ringJumpedSincePress = true; // so double jump doesn't fire too
+        ccColor3B colors[OrbTypeCount] = { { 255, 255, 0 }, { 255, 0, 255 }, { 0, 255, 255 } };
+        if (auto fx = m_fields->fx) wave(fx, o.pos, colors[o.type], 10.f, 40.f, 0.35f, true, 4);
+        o.node->stopAllActions();
+        o.node->runAction(CCSequence::create(CCScaleTo::create(0.08f, 1.3f), CCScaleTo::create(0.15f, 0.f), nullptr));
     }
 
     // ------------------------------------------- surprise portals --
@@ -1580,7 +1614,23 @@ class $modify(WYRPlayLayer, PlayLayer) {
         auto obj = fx ? GameObject::createWithKey(PORTAL_KEYS[mode]) : nullptr;
         if (!obj) return;
         auto node = CCNode::create();
+        // GD's swirling portal particles
+        auto const& pfx = PORTAL_FX[mode];
+        if (auto parts = CCParticleSystemQuad::create(pfx.plist, false)) {
+            parts->setPositionType(kCCPositionTypeGrouped);
+            if (pfx.recolor) {
+                parts->setStartColor(pfx.start);
+                parts->setEndColor(pfx.end);
+            }
+            parts->setPosition({ -5.f, 0.f });
+            node->addChild(parts, -1);
+        }
         node->addChild(obj);
+        // and a gentle pulse so it looks alive
+        obj->runAction(CCRepeatForever::create(CCSequence::create(
+            CCEaseSineInOut::create(CCScaleTo::create(0.45f, 1.06f)),
+            CCEaseSineInOut::create(CCScaleTo::create(0.45f, 1.f)),
+            nullptr)));
         if (m_player1->m_isGoingLeft) node->setScaleX(-1.f);
         node->setPosition(pos);
         obj->setOpacity(0);
@@ -1645,66 +1695,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
     void landHops() {
         for (auto& h : m_fields->hops) this->moveObject(h.obj, h.base);
         m_fields->hops.clear();
-    }
-
-    // -------------------------------------------- chomp monsters --
-
-    void updateChomps(float dt) {
-        auto fields = m_fields.self();
-        auto fx = fields->fx;
-        if (!fx) return;
-        auto p = posIn(fx, m_player1);
-        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
-        float const warn = 1.2f, open = 1.f;
-
-        fields->chompTimer -= dt;
-        if (fields->chompTimer <= 0.f) {
-            fields->chompTimer = randf(4.5f, 7.f);
-            int key = randInt(0, 1) ? 1327 : 1328;
-            if (auto node = gdMonster(key, 52.f)) {
-                // Off your exact line, so a jump (or not jumping) gets you past.
-                float side = randInt(0, 1) ? 1.f : -1.f;
-                CCPoint pos { p.x + dir * randf(280.f, 360.f), p.y + side * randf(30.f, 60.f) };
-                if (pos.y < p.y && !m_player1->m_isUpsideDown && m_player1->m_isOnGround) pos.y = p.y + randf(30.f, 60.f);
-                node->setPosition(pos);
-                if (m_player1->m_isGoingLeft) node->setScaleX(-1.f);
-                auto obj = node->getChildrenCount() ? static_cast<GameObject*>(node->getChildren()->objectAtIndex(0)) : nullptr;
-                if (obj) {
-                    obj->setOpacity(0);
-                    obj->runAction(CCFadeTo::create(warn, 150)); // ghostly while it winds up
-                }
-                fx->addChild(node, 9);
-                wave(fx, pos, { 255, 60, 60 }, 40.f, 6.f, warn, true, 3);
-                fields->chomps.push_back({ node, obj, pos, 0.f, false });
-            }
-        }
-
-        auto& chomps = fields->chomps;
-        for (size_t i = 0; i < chomps.size();) {
-            auto& c = chomps[i];
-            c.t += dt;
-            if (!c.bit && c.t >= warn) {
-                c.bit = true;
-                if (c.obj) {
-                    c.obj->stopAllActions();
-                    c.obj->setOpacity(255);
-                }
-                c.node->runAction(CCRepeat::create(CCSequence::create(CCScaleBy::create(0.1f, 1.15f, 0.85f), CCScaleBy::create(0.1f, 1.f / 1.15f, 1.f / 0.85f), nullptr), 5));
-                wave(fx, c.pos, { 255, 80, 80 }, 10.f, 45.f, 0.3f, false);
-                playSound("chest07.ogg");
-            }
-            if (c.bit && c.t < warn + open && ccpDistance(p, c.pos) < 30.f) {
-                this->meteorHit(m_player1);
-                return;
-            }
-            if (c.t >= warn + open) {
-                c.node->stopAllActions();
-                c.node->runAction(CCSequence::create(CCScaleTo::create(0.2f, 0.f), CCRemoveSelf::create(), nullptr));
-                chomps.erase(chomps.begin() + i);
-                continue;
-            }
-            i++;
-        }
     }
 
     // ----------------------------------------------- bouncy death --
@@ -1880,10 +1870,11 @@ class $modify(WYRBaseGameLayer, GJBaseGameLayer) {
 class $modify(WYRPlayerObject, PlayerObject) {
     bool pushButton(PlayerButton button) {
         bool cube = button == PlayerButton::Jump && isPlayLayerPlayer(this) && !m_isDead && currentMode(this) == Cube;
-        if (cube && isActive("double-jump")) {
+        if (cube && (isActive("double-jump") || isActive("random-orbs"))) {
             if (m_isOnGround) g_dj.groundPress = this;
-            else g_dj.pending = this;
+            else if (isActive("double-jump")) g_dj.pending = this;
         }
+        if (button == PlayerButton::Jump && isActive("random-orbs") && isPlayLayerPlayer(this) && !m_isDead) g_orbPress = this;
 
         return PlayerObject::pushButton(button);
     }
@@ -1934,6 +1925,17 @@ class $modify(WYRPauseLayer, PauseLayer) {
         showDebug([] {
             if (auto pl = PlayLayer::get()) static_cast<WYRPlayLayer*>(pl)->debugApply();
         });
+    }
+};
+
+// ------------------------------------------------------- safe mode --
+
+// The mod never counts anything: no attempts, jumps or other stats while
+// you're in a level.
+class $modify(WYRStats, GameStatsManager) {
+    void incrementStat(char const* key, int amount) {
+        if (PlayLayer::get()) return;
+        GameStatsManager::incrementStat(key, amount);
     }
 };
 

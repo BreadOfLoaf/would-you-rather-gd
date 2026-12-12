@@ -21,7 +21,6 @@ std::vector<Option> const& allOptions() {
         { "snacks", "Snack Run", "Snacks float ahead of you. Miss 3 in one attempt and you starve.", Kind::Curse },
         { "random-portals", "Surprise Portals", "Random portals pop up right in front of you. A way back follows.", Kind::Curse },
         { "jumping-spikes", "Jumping Spikes", "Spikes ahead of you shake, then jump.", Kind::Curse },
-        { "chomp-monsters", "Chomp Monsters", "Monsters appear out of thin air and chomp. Don't be there.", Kind::Curse },
         { "chaser", "The Monster", "Every time you die, a monster shows up and eats you.", Kind::Chaos },
 
         // ------------------------------------------------- blessings --
@@ -33,7 +32,7 @@ std::vector<Option> const& allOptions() {
         { "double-jump", "Double Jump", "Jump in mid-air as a cube. Recharges 30 seconds after use.", Kind::Blessing },
 
         // ----------------------------------------------------- chaos --
-        { "random-orbs", "Random Orbs", "Real orbs pop up in front of you. Use them or don't.", Kind::Chaos },
+        { "random-orbs", "Random Orbs", "Orbs pop up in front of you. Tap them like real ones.", Kind::Chaos },
         { "random-icon", "Random Icon", "A random icon every death (your real icon is safe).", Kind::Chaos },
         { "rgb", "RGB Mode", "Your icon cycles through the rainbow.", Kind::Chaos },
         { "crowd", "Crowd Cheers", "A crowd cheers every time you beat a level.", Kind::Chaos },
@@ -138,10 +137,6 @@ void activate(std::string_view id) {
 void deactivate(std::string_view id) {
     auto& a = run().active;
     a.erase(std::remove(a.begin(), a.end(), id), a.end());
-}
-
-bool freestyle() {
-    return Mod::get()->getSettingValue<bool>("freestyle");
 }
 
 std::vector<Option const*> drawPair() {

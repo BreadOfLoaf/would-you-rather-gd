@@ -58,7 +58,6 @@ void deactivate(std::string_view id);
 // pool has run dry.
 std::vector<Option const*> drawPair();
 
-bool freestyle(); // safe mode: nothing gets saved
 
 // ---------------------------------------------------------------- popups --
 

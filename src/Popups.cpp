@@ -422,7 +422,7 @@ protected:
 
         auto const& r = run();
         auto mode = CCLabelBMFont::create(
-            freestyle() ? "Freestyle (safe mode: nothing saves)" : fmt::format("Run  -  {} picks  -  {} rerolls", r.log.size(), r.rerolls).c_str(),
+            fmt::format("Run  -  {} picks  -  {} rerolls  -  safe mode", r.log.size(), r.rerolls).c_str(),
             "bigFont.fnt");
         mode->setScale(0.35f);
         mode->setPosition({ W / 2.f, H - 44.f });
