@@ -59,7 +59,6 @@ void setSpeed(bool fast) {
 struct RandomIcons {
     bool valid = false;
     int cube = 1, ship = 1, ball = 1, ufo = 1, wave = 1, swing = 1, jetpack = 1;
-    ccColor3B color1 {}, color2 {};
 };
 RandomIcons g_icons;
 int g_iconRequests[2] = { -1, -1 }; // alternate so the old set unloads after the new one is in
@@ -89,8 +88,6 @@ void rollIcons() {
     g_icons.wave = pick(IconType::Wave);
     g_icons.swing = pick(IconType::Swing);
     g_icons.jetpack = pick(IconType::Jetpack);
-    g_icons.color1 = gm->colorForIdx(randInt(0, 106));
-    g_icons.color2 = gm->colorForIdx(randInt(0, 106));
     g_icons.valid = true;
 }
 
@@ -221,10 +218,94 @@ void burst(CCNode* parent, CCPoint pos, ccColor4F color, float radius) {
     ));
 }
 
+// ---------------------------------------------------------- abilities --
+
+// Shield and Double Jump: ready at the start of every attempt, then a 30s
+// cooldown after each use, shown as a countdown and a filling bar.
+float const ABILITY_COOLDOWN = 30.f;
+
+struct AbilityHud {
+    CCLabelBMFont* name = nullptr;
+    CCLabelBMFont* time = nullptr;
+    CCLayerColor* bar = nullptr;
+    float barW = 0.f;
+    float cooldown = 0.f; // seconds left; 0 = ready
+
+    bool exists() const { return name != nullptr; }
+    bool ready() const { return cooldown <= 0.f; }
+
+    void create(CCNode* parent, char const* text, float top) {
+        name = CCLabelBMFont::create(text, "bigFont.fnt");
+        name->setScale(0.4f);
+        name->setAnchorPoint({ 0.f, 1.f });
+        name->setPosition({ 8.f, top });
+        parent->addChild(name, 100);
+        barW = name->getScaledContentSize().width;
+
+        time = CCLabelBMFont::create("30", "bigFont.fnt");
+        time->setScale(0.4f);
+        time->setAnchorPoint({ 0.f, 1.f });
+        time->setPosition({ 8.f + barW + 6.f, top });
+        parent->addChild(time, 100);
+
+        float barY = top - name->getScaledContentSize().height - 1.f;
+        auto bg = CCLayerColor::create({ 0, 0, 0, 130 }, barW, 3.f);
+        bg->setPosition({ 8.f, barY });
+        parent->addChild(bg, 99);
+        bar = CCLayerColor::create({ 255, 255, 255, 255 }, barW, 3.f);
+        bar->setPosition({ 8.f, barY });
+        parent->addChild(bar, 100);
+        this->refresh();
+    }
+
+    void refresh() {
+        if (!name) return;
+        if (ready()) {
+            name->setColor({ 120, 255, 140 });
+            time->setVisible(false);
+            bar->setColor({ 120, 255, 140 });
+            bar->setContentSize({ barW, 3.f });
+        }
+        else {
+            name->setColor({ 110, 110, 110 });
+            time->setVisible(true);
+            time->setString(fmt::format("{}", static_cast<int>(std::ceil(cooldown))).c_str());
+            bar->setColor({ 200, 200, 200 });
+            bar->setContentSize({ barW * (1.f - cooldown / ABILITY_COOLDOWN), 3.f });
+        }
+    }
+
+    void use() {
+        cooldown = ABILITY_COOLDOWN;
+        this->refresh();
+    }
+
+    void reset() {
+        cooldown = 0.f;
+        this->refresh();
+    }
+
+    void tick(float dt) {
+        if (ready()) return;
+        cooldown -= dt;
+        if (cooldown <= 0.f) {
+            cooldown = 0.f;
+            // ready again: pop
+            if (name) {
+                name->stopActionByTag(5);
+                name->setScale(0.4f);
+                auto pop = CCSequence::create(CCScaleTo::create(0.08f, 0.55f), CCEaseBackOut::create(CCScaleTo::create(0.25f, 0.4f)), nullptr);
+                pop->setTag(5);
+                name->runAction(pop);
+            }
+        }
+        this->refresh();
+    }
+};
+
 // ------------------------------------------------------- double jump --
 
 struct DoubleJump {
-    bool ready = true;
     PlayerObject* pending = nullptr;     // pressed in mid-air, apply after physics
     PlayerObject* groundPress = nullptr; // pressed on the ground: learn the jump strength
     double jumpVel = 0.0;                // GD's own cube jump, measured
@@ -349,9 +430,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
         SimplePlayer* randIcon = nullptr;
 
         // Shield
-        bool shieldReady = true;
+        AbilityHud shield;
         float invulnerable = 0.f;
-        CCLabelBMFont* shieldLabel = nullptr;
 
         // Lying progress bar
         float lieTimer = 0.f;
@@ -369,7 +449,10 @@ class $modify(WYRPlayLayer, PlayLayer) {
         float vx = 0.f;
 
         // Double jump
-        CCLabelBMFont* jumpLabel = nullptr;
+        AbilityHud jump;
+
+        // What meteors "hit" you with (GD needs a real object to kill you)
+        Ref<GameObject> meteorObject;
 
         // Narrator
         int deaths = 0;
@@ -497,22 +580,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }
         }
 
-        if (isActive("double-jump") && !fields->jumpLabel) {
-            auto label = CCLabelBMFont::create("DOUBLE JUMP", "bigFont.fnt");
-            label->setScale(0.4f);
-            label->setAnchorPoint({ 0.f, 1.f });
-            label->setPosition({ 8.f, win.height - (isActive("shield") ? 24.f : 8.f) });
-            m_uiLayer->addChild(label, 100);
-            fields->jumpLabel = label;
+        if (isActive("shield") && !fields->shield.exists()) {
+            fields->shield.create(m_uiLayer, "SHIELD", win.height - 8.f);
         }
-
-        if (isActive("shield") && !fields->shieldLabel) {
-            auto label = CCLabelBMFont::create("SHIELD", "bigFont.fnt");
-            label->setScale(0.4f);
-            label->setAnchorPoint({ 0.f, 1.f });
-            label->setPosition({ 8.f, win.height - 8.f });
-            m_uiLayer->addChild(label, 100);
-            fields->shieldLabel = label;
+        if (isActive("double-jump") && !fields->jump.exists()) {
+            fields->jump.create(m_uiLayer, "DOUBLE JUMP", win.height - (isActive("shield") ? 30.f : 8.f));
         }
     }
 
@@ -534,14 +606,12 @@ class $modify(WYRPlayLayer, PlayLayer) {
     void newAttempt() {
         auto fields = m_fields.self();
         fields->randTimer = 0.f;
-        fields->shieldReady = true;
+        fields->shield.reset();
         fields->invulnerable = 0.f;
-        if (fields->shieldLabel) fields->shieldLabel->setColor({ 120, 255, 140 });
         if (isActive("randomizer")) this->pickNextMode();
-        g_dj.ready = true;
         g_dj.pending = nullptr;
         g_dj.groundPress = nullptr;
-        if (fields->jumpLabel) fields->jumpLabel->setColor({ 120, 255, 140 });
+        fields->jump.reset();
         fields->meteorTimer = 2.5f;
         fields->lastX = -1.f;
         fields->vx = 0.f;
@@ -561,8 +631,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
                     case Swing: p->updatePlayerSwingFrame(g_icons.swing); break;
                     default: break;
                 }
-                p->setColor(g_icons.color1);
-                p->setSecondColor(g_icons.color2);
             }
             releaseOldIcons();
         }
@@ -608,6 +676,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         if (!m_player1 || m_player1->m_isDead || m_hasCompletedLevel) return;
 
+        fields->shield.tick(dt);
+        fields->jump.tick(dt);
         if (isActive("double-jump")) this->updateDoubleJump();
 
         if (isActive("meteors") && dt > 0.f) {
@@ -668,10 +738,9 @@ class $modify(WYRPlayLayer, PlayLayer) {
         bool realHit = fields->begun && player && !player->m_isDead && object && object != m_anticheatSpike;
         if (realHit && isActive("shield")) {
             if (fields->invulnerable > 0.f) return; // still inside the thing that broke the shield
-            if (fields->shieldReady) {
-                fields->shieldReady = false;
+            if (fields->shield.ready()) {
+                fields->shield.use();
                 fields->invulnerable = 0.8f;
-                if (fields->shieldLabel) fields->shieldLabel->setColor({ 110, 110, 110 });
                 this->shieldFlash();
                 return;
             }
@@ -703,12 +772,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
         auto p = g_dj.pending;
         g_dj.pending = nullptr;
-        if (!p || !g_dj.ready || g_dj.jumpVel <= 0.0) return;
+        if (!p || !m_fields->jump.ready() || g_dj.jumpVel <= 0.0) return;
         // an orb took the press, you landed, or you're no longer a cube
         if (p->m_isDead || p->m_isOnGround || p->m_ringJumpedSincePress || currentMode(p) != Cube) return;
         p->m_yVelocity = g_dj.jumpVel * (p->m_isUpsideDown ? -1.0 : 1.0);
-        g_dj.ready = false;
-        if (m_fields->jumpLabel) m_fields->jumpLabel->setColor({ 110, 110, 110 });
+        m_fields->jump.use();
         if (auto fx = m_fields->fx) burst(fx, posIn(fx, p), { 1.f, 1.f, 1.f, 0.85f }, 16.f);
     }
 
@@ -766,17 +834,10 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void meteorHit(PlayerObject* player) {
         auto fields = m_fields.self();
-        if (isActive("shield")) {
-            if (fields->invulnerable > 0.f) return;
-            if (fields->shieldReady) {
-                fields->shieldReady = false;
-                fields->invulnerable = 0.8f;
-                if (fields->shieldLabel) fields->shieldLabel->setColor({ 110, 110, 110 });
-                this->shieldFlash();
-                return;
-            }
-        }
-        this->destroyPlayer(player, nullptr);
+        // GD crashes if you die to "nothing", so meteors count as a spike.
+        if (!fields->meteorObject) fields->meteorObject = GameObject::createWithKey(8);
+        if (!fields->meteorObject) return;
+        this->destroyPlayer(player, fields->meteorObject);
     }
 
     // ----------------------------------------------- bouncy death --
@@ -787,8 +848,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
         auto gm = GameManager::get();
         bool random = g_icons.valid && isActive("random-icon");
         auto icon = SimplePlayer::create(random ? g_icons.cube : gm->getPlayerFrame());
-        icon->setColor(random ? g_icons.color1 : gm->colorForIdx(gm->getPlayerColor()));
-        icon->setSecondColor(random ? g_icons.color2 : gm->colorForIdx(gm->getPlayerColor2()));
+        icon->setColor(gm->colorForIdx(gm->getPlayerColor()));
+        icon->setSecondColor(gm->colorForIdx(gm->getPlayerColor2()));
         icon->setScale(player->m_vehicleSize);
         icon->setPosition(posIn(fx, player));
         fx->addChild(icon, 10);
@@ -953,7 +1014,7 @@ class $modify(WYRPlayerObject, PlayerObject) {
     bool pushButton(PlayerButton button) {
         if (button == PlayerButton::Jump && isActive("double-jump") && isPlayLayerPlayer(this) && !m_isDead && currentMode(this) == Cube) {
             if (m_isOnGround) g_dj.groundPress = this;
-            else if (g_dj.ready) g_dj.pending = this;
+            else g_dj.pending = this;
         }
         return PlayerObject::pushButton(button);
     }

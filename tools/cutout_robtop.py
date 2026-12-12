@@ -10,7 +10,8 @@ w, h = im.size
 px = im.load()
 
 def whiteish(p):
-    return p[0] > 225 and p[1] > 225 and p[2] > 225
+    # white paper, or already transparent
+    return p[3] < 40 or (p[0] > 225 and p[1] > 225 and p[2] > 225)
 
 bg = bytearray(w * h)
 q = deque()
@@ -25,7 +26,7 @@ while q:
     bg[y * w + x] = 1
     q.extend(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
 
-mask = Image.new("L", (w, h), 255)
+mask = im.getchannel("A")  # keep any transparency the image already had
 mp = mask.load()
 for y in range(h):
     for x in range(w):

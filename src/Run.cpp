@@ -20,10 +20,10 @@ std::vector<Option> const& allOptions() {
         { "meteors", "Meteor Shower", "Meteors rain down on the level. Watch for their shadows.", Kind::Curse },
 
         // ------------------------------------------------- blessings --
-        { "shield", "Shield", "Survive one hit every attempt.", Kind::Blessing },
+        { "shield", "Shield", "Survive one hit. Recharges 30 seconds after use.", Kind::Blessing },
         { "cleanse", "Cleanse", "Remove one curse of your choice.", Kind::Blessing, true },
         { "reroll", "Reroll", "Reroll one future Would You Rather.", Kind::Blessing, true },
-        { "double-jump", "Double Jump", "Jump once in mid-air as a cube, every attempt.", Kind::Blessing },
+        { "double-jump", "Double Jump", "Jump in mid-air as a cube. Recharges 30 seconds after use.", Kind::Blessing },
 
         // ----------------------------------------------------- chaos --
         { "random-icon", "Random Icon", "A random icon every death (your real icon is safe).", Kind::Chaos },
