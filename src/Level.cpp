@@ -412,22 +412,22 @@ struct Snack {
     CCPoint pos;
 };
 
-// GD's pixel item collectibles (first page of the collectibles tab), with a
-// colour each. Pixel items 4401-4412: potions, keys, round items, bones,
-// mushroom, orb.
-struct SnackItem { int key; ccColor3B color; };
+// GD's pixel item food collectibles, from the end of the collectibles tab:
+// cheese 4531, apple 4532, carrot 4533, meat 4534. Main colour + detail
+// colour (leaves, bone, ...).
+struct SnackItem { int key; ccColor3B main; ccColor3B detail; };
 SnackItem const SNACK_ITEMS[] = {
-    { 4401, { 255, 80, 110 } }, { 4402, { 90, 170, 255 } }, { 4403, { 255, 210, 60 } },
-    { 4404, { 255, 210, 60 } }, { 4405, { 255, 210, 60 } }, { 4406, { 120, 255, 200 } },
-    { 4407, { 255, 150, 60 } }, { 4408, { 200, 120, 255 } }, { 4409, { 245, 240, 225 } },
-    { 4410, { 255, 90, 80 } }, { 4411, { 245, 240, 225 } }, { 4412, { 120, 220, 255 } },
+    { 4531, { 255, 205, 60 }, { 255, 240, 150 } },  // cheese
+    { 4532, { 230, 40, 50 }, { 90, 200, 70 } },     // apple
+    { 4533, { 255, 140, 30 }, { 90, 200, 70 } },    // carrot
+    { 4534, { 190, 80, 60 }, { 245, 235, 220 } },   // meat
 };
 
 CCNode* makeSnack() {
     auto const& item = SNACK_ITEMS[randInt(0, static_cast<int>(std::size(SNACK_ITEMS)) - 1)];
     if (auto obj = GameObject::createWithKey(item.key)) {
-        obj->setObjectColor(item.color);
-        obj->setChildColor({ 255, 255, 255 });
+        obj->setObjectColor(item.main);
+        obj->setChildColor(item.detail);
         auto root = CCNode::create();
         root->addChild(obj);
         return root;
