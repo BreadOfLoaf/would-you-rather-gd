@@ -221,40 +221,44 @@ void burst(CCNode* parent, CCPoint pos, ccColor4F color, float radius) {
 // ---------------------------------------------------------- abilities --
 
 // Shield and Double Jump: ready at the start of every attempt, then a 30s
-// cooldown after each use, shown as a countdown and a filling bar.
+// cooldown after each use. The name fills with green left to right as it
+// recharges.
 float const ABILITY_COOLDOWN = 30.f;
 
 struct AbilityHud {
-    CCLabelBMFont* name = nullptr;
-    CCLabelBMFont* time = nullptr;
-    CCLayerColor* bar = nullptr;
-    float barW = 0.f;
+    CCLabelBMFont* name = nullptr;  // grey while recharging, green when ready
+    CCLabelBMFont* fill = nullptr;  // green copy, revealed left to right
+    CCNode* stencil = nullptr;
+    CCClippingNode* clip = nullptr;
     float cooldown = 0.f; // seconds left; 0 = ready
 
     bool exists() const { return name != nullptr; }
     bool ready() const { return cooldown <= 0.f; }
 
+    static CCLabelBMFont* label(char const* text, float top) {
+        auto l = CCLabelBMFont::create(text, "bigFont.fnt");
+        l->setScale(0.4f);
+        l->setAnchorPoint({ 0.f, 1.f });
+        l->setPosition({ 8.f, top });
+        return l;
+    }
+
     void create(CCNode* parent, char const* text, float top) {
-        name = CCLabelBMFont::create(text, "bigFont.fnt");
-        name->setScale(0.4f);
-        name->setAnchorPoint({ 0.f, 1.f });
-        name->setPosition({ 8.f, top });
+        name = label(text, top);
         parent->addChild(name, 100);
-        barW = name->getScaledContentSize().width;
 
-        time = CCLabelBMFont::create("30", "bigFont.fnt");
-        time->setScale(0.4f);
-        time->setAnchorPoint({ 0.f, 1.f });
-        time->setPosition({ 8.f + barW + 6.f, top });
-        parent->addChild(time, 100);
+        auto size = name->getScaledContentSize();
+        auto rect = CCDrawNode::create();
+        CCPoint verts[4] = { { 0.f, top - size.height - 2.f }, { size.width, top - size.height - 2.f }, { size.width, top + 2.f }, { 0.f, top + 2.f } };
+        rect->drawPolygon(verts, 4, { 1.f, 1.f, 1.f, 1.f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
+        rect->setPosition({ 8.f, 0.f }); // scales from the left edge
+        stencil = rect;
 
-        float barY = top - name->getScaledContentSize().height - 1.f;
-        auto bg = CCLayerColor::create({ 0, 0, 0, 130 }, barW, 3.f);
-        bg->setPosition({ 8.f, barY });
-        parent->addChild(bg, 99);
-        bar = CCLayerColor::create({ 255, 255, 255, 255 }, barW, 3.f);
-        bar->setPosition({ 8.f, barY });
-        parent->addChild(bar, 100);
+        clip = CCClippingNode::create(stencil);
+        fill = label(text, top);
+        fill->setColor({ 120, 255, 140 });
+        clip->addChild(fill);
+        parent->addChild(clip, 101);
         this->refresh();
     }
 
@@ -262,16 +266,12 @@ struct AbilityHud {
         if (!name) return;
         if (ready()) {
             name->setColor({ 120, 255, 140 });
-            time->setVisible(false);
-            bar->setColor({ 120, 255, 140 });
-            bar->setContentSize({ barW, 3.f });
+            clip->setVisible(false);
         }
         else {
-            name->setColor({ 110, 110, 110 });
-            time->setVisible(true);
-            time->setString(fmt::format("{}", static_cast<int>(std::ceil(cooldown))).c_str());
-            bar->setColor({ 200, 200, 200 });
-            bar->setContentSize({ barW * (1.f - cooldown / ABILITY_COOLDOWN), 3.f });
+            name->setColor({ 90, 90, 90 });
+            clip->setVisible(true);
+            stencil->setScaleX(std::clamp(1.f - cooldown / ABILITY_COOLDOWN, 0.f, 1.f));
         }
     }
 
@@ -290,14 +290,12 @@ struct AbilityHud {
         cooldown -= dt;
         if (cooldown <= 0.f) {
             cooldown = 0.f;
-            // ready again: pop
-            if (name) {
-                name->stopActionByTag(5);
-                name->setScale(0.4f);
-                auto pop = CCSequence::create(CCScaleTo::create(0.08f, 0.55f), CCEaseBackOut::create(CCScaleTo::create(0.25f, 0.4f)), nullptr);
-                pop->setTag(5);
-                name->runAction(pop);
-            }
+            // fully charged: pop
+            name->stopActionByTag(5);
+            name->setScale(0.4f);
+            auto pop = CCSequence::create(CCScaleTo::create(0.08f, 0.5f), CCEaseBackOut::create(CCScaleTo::create(0.25f, 0.4f)), nullptr);
+            pop->setTag(5);
+            name->runAction(pop);
         }
         this->refresh();
     }
@@ -584,7 +582,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->shield.create(m_uiLayer, "SHIELD", win.height - 8.f);
         }
         if (isActive("double-jump") && !fields->jump.exists()) {
-            fields->jump.create(m_uiLayer, "DOUBLE JUMP", win.height - (isActive("shield") ? 30.f : 8.f));
+            fields->jump.create(m_uiLayer, "DOUBLE JUMP", win.height - (isActive("shield") ? 24.f : 8.f));
         }
     }
 
