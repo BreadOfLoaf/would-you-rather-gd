@@ -326,6 +326,24 @@ struct DoubleJump {
 };
 DoubleJump g_dj;
 
+// Random Orbs: a press waiting to be checked against the fake orbs.
+PlayerObject* g_orbPress = nullptr;
+
+// GD's cube jump if we haven't measured one yet.
+double jumpVelocity(PlayerObject* p) {
+    if (g_dj.jumpVel > 0.0) return g_dj.jumpVel;
+    return 11.180032 * (p && p->m_vehicleSize < 1.f ? 0.8 : 1.0);
+}
+
+struct FakeOrb { CCNode* node; CCPoint pos; int type; bool used; };
+struct FakePortal { CCNode* node; CCPoint pos; int mode; bool passed; bool isReturn; };
+struct Hop { Ref<GameObject> obj; CCPoint base; float t; };
+struct Chomp { CCNode* node; GameObject* obj; CCPoint pos; float t; bool bit; };
+
+// Orb kinds Random Orbs uses: GD object, and what it does.
+enum OrbType { YellowOrb, PinkOrb, BlueOrb, OrbTypeCount };
+int const ORB_KEYS[OrbTypeCount] = { 36, 141, 84 };
+
 // -------------------------------------------------------- googly eyes --
 
 class GooglyEyes : public CCNode {
@@ -418,8 +436,10 @@ struct Snack {
 // colour (leaves, bone, ...).
 struct SnackItem { int key; ccColor3B main; ccColor3B detail; };
 SnackItem const SNACK_ITEMS[] = {
+    { 4529, { 255, 205, 40 }, { 230, 160, 20 } },   // cheese
+    { 4530, { 225, 40, 40 }, { 70, 180, 60 } },     // apple
+    { 4531, { 255, 130, 30 }, { 70, 180, 60 } },    // carrot
     { 4534, { 190, 80, 60 }, { 245, 235, 220 } },   // meat
-    // cheese / apple / carrot: IDs to confirm with the "Show object IDs" setting
 };
 
 CCNode* makeSnack() {
@@ -624,6 +644,22 @@ class $modify(WYRPlayLayer, PlayLayer) {
         CCNode* chaserJaw = nullptr;
         float chaserW = 160.f;
         GameObject* chaserObj = nullptr;
+
+        // Random orbs
+        std::vector<FakeOrb> orbs;
+        float orbTimer = 3.f;
+
+        // Surprise portals
+        std::vector<FakePortal> portals;
+        float portalTimer = 6.f;
+
+        // Jumping spikes
+        std::vector<Hop> hops;
+        float hopTimer = 2.f;
+
+        // Chomp monsters
+        std::vector<Chomp> chomps;
+        float chompTimer = 4.f;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -864,6 +900,16 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
         fields->buddyTimer = randf(8.f, 14.f);
 
+        fields->orbs.clear();    // these nodes live in fx too
+        fields->orbTimer = randf(2.f, 4.f);
+        fields->portals.clear();
+        fields->portalTimer = randf(5.f, 8.f);
+        fields->hops.clear();    // positions were put back in resetLevel
+        fields->hopTimer = 2.f;
+        fields->chomps.clear();
+        fields->chompTimer = randf(3.f, 5.f);
+        g_orbPress = nullptr;
+
         fields->snacks.clear(); // their nodes live in fx, cleared on reset
         fields->snackTimer = 2.f;
         fields->snacksMissed = 0;
@@ -902,6 +948,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
     void resetLevel() {
         if (m_fields->fx) m_fields->fx->removeAllChildren();
         this->restoreHazards();
+        this->landHops();
         PlayLayer::resetLevel();
         if (m_fields->begun) this->newAttempt();
     }
@@ -952,7 +999,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }
         }
         fields->jump.tick(dt);
-        if (isActive("double-jump")) this->updateDoubleJump();
+        if (isActive("double-jump") || isActive("random-orbs")) this->updateDoubleJump();
 
         if (isActive("meteors") && dt > 0.f) {
             float x = m_player1->getPositionX();
@@ -972,6 +1019,10 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (isActive("spikey-friend")) this->updateBuddy(dt);
         if (isActive("snacks")) this->updateSnacks(dt);
         if (isActive("chaser")) this->updateChaser(dt);
+        if (isActive("random-orbs")) this->updateOrbs(dt);
+        if (isActive("random-portals")) this->updatePortals(dt);
+        if (isActive("jumping-spikes")) this->updateHops(dt);
+        if (isActive("chomp-monsters")) this->updateChomps(dt);
 
         if (isActive("robtop")) {
             fields->robTimer -= dt;
@@ -1379,6 +1430,251 @@ class $modify(WYRPlayLayer, PlayLayer) {
         // The Monster only appears when you die (see onDeath).
     }
 
+    // ------------------------------------------------ random orbs --
+
+    // GD orbs drawn in the effects layer. They aren't real level objects
+    // (adding those mid-level isn't safe), so the press is handled here.
+    void updateOrbs(float dt) {
+        auto fields = m_fields.self();
+        auto fx = fields->fx;
+        if (!fx) return;
+        auto p = posIn(fx, m_player1);
+        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
+
+        fields->orbTimer -= dt;
+        if (fields->orbTimer <= 0.f) {
+            fields->orbTimer = randf(2.5f, 4.5f);
+            int type = randInt(0, OrbTypeCount - 1);
+            if (auto obj = GameObject::createWithKey(ORB_KEYS[type])) {
+                auto node = CCNode::create();
+                node->addChild(obj);
+                float up = m_player1->m_isUpsideDown ? -1.f : 1.f;
+                CCPoint pos { p.x + dir * randf(240.f, 320.f), p.y + up * randf(25.f, 55.f) };
+                node->setPosition(pos);
+                node->setScale(0.f);
+                fx->addChild(node, 8);
+                node->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
+                wave(fx, pos, { 255, 255, 255 }, 4.f, 26.f, 0.35f, true, 3);
+                fields->orbs.push_back({ node, pos, type, false });
+            }
+        }
+
+        // A press this frame: use the first orb you're touching, like GD does.
+        auto press = g_orbPress;
+        g_orbPress = nullptr;
+        auto& orbs = fields->orbs;
+        for (size_t i = 0; i < orbs.size();) {
+            auto& o = orbs[i];
+            if (press == m_player1 && !o.used && ccpDistance(p, o.pos) < 30.f) {
+                o.used = true;
+                press = nullptr;
+                this->useOrb(m_player1, o);
+            }
+            if ((p.x - o.pos.x) * dir > 200.f) { // long behind you
+                o.node->removeFromParent();
+                orbs.erase(orbs.begin() + i);
+                continue;
+            }
+            i++;
+        }
+    }
+
+    void useOrb(PlayerObject* pl, FakeOrb& o) {
+        double v = jumpVelocity(pl);
+        switch (o.type) {
+            case YellowOrb:
+                pl->m_yVelocity = v * (pl->m_isUpsideDown ? -1.0 : 1.0);
+                break;
+            case PinkOrb:
+                pl->m_yVelocity = v * 0.72 * (pl->m_isUpsideDown ? -1.0 : 1.0);
+                break;
+            case BlueOrb:
+                pl->flipGravity(!pl->m_isUpsideDown, true);
+                pl->m_yVelocity = v * 0.4 * (pl->m_isUpsideDown ? -1.0 : 1.0);
+                break;
+            default: break;
+        }
+        pl->m_ringJumpedSincePress = true; // so double jump doesn't fire too
+        ccColor3B colors[OrbTypeCount] = { { 255, 255, 0 }, { 255, 0, 255 }, { 0, 255, 255 } };
+        if (auto fx = m_fields->fx) wave(fx, o.pos, colors[o.type], 10.f, 40.f, 0.35f, true, 4);
+        o.node->stopAllActions();
+        o.node->runAction(CCSequence::create(CCScaleTo::create(0.08f, 1.3f), CCScaleTo::create(0.15f, 0.f), nullptr));
+    }
+
+    // ------------------------------------------- surprise portals --
+
+    void updatePortals(float dt) {
+        auto fields = m_fields.self();
+        auto fx = fields->fx;
+        if (!fx) return;
+        auto p = posIn(fx, m_player1);
+        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
+
+        // One surprise at a time: wait until the last one (and its way back) is done.
+        fields->portalTimer -= dt;
+        if (fields->portalTimer <= 0.f && fields->portals.empty()) {
+            fields->portalTimer = randf(9.f, 14.f);
+            int now = currentMode(m_player1);
+            int mode = randInt(0, ModeCount - 2);
+            if (mode >= now) mode++;
+            this->addFakePortal({ p.x + dir * 320.f, p.y }, mode, false);
+        }
+
+        auto& portals = fields->portals;
+        for (size_t i = 0; i < portals.size();) {
+            auto& fp = portals[i];
+            if (!fp.passed && (p.x - fp.pos.x) * dir >= 0.f) {
+                fp.passed = true;
+                int from = currentMode(m_player1);
+                if (from != fp.mode) {
+                    switchMode(this, m_player1, fp.mode);
+                    wave(fx, p, { 255, 255, 255 }, 10.f, 60.f, 0.4f, true, 4);
+                    playSound("portal01.ogg");
+                }
+                // and a way back to what you were, a bit later
+                if (!fp.isReturn && from != fp.mode) this->addFakePortal({ p.x + dir * randf(300.f, 420.f), p.y }, from, true);
+            }
+            if (fp.passed && (p.x - fp.pos.x) * dir > 150.f) {
+                fp.node->removeFromParent();
+                portals.erase(portals.begin() + i);
+                continue;
+            }
+            i++;
+        }
+    }
+
+    void addFakePortal(CCPoint pos, int mode, bool isReturn) {
+        auto fx = m_fields->fx;
+        auto obj = fx ? GameObject::createWithKey(PORTAL_KEYS[mode]) : nullptr;
+        if (!obj) return;
+        auto node = CCNode::create();
+        node->addChild(obj);
+        if (m_player1->m_isGoingLeft) node->setScaleX(-1.f);
+        node->setPosition(pos);
+        obj->setOpacity(0);
+        obj->runAction(CCFadeIn::create(0.3f));
+        fx->addChild(node, 8);
+        wave(fx, pos, { 255, 255, 255 }, 6.f, 50.f, 0.4f, true, 3);
+        m_fields->portals.push_back({ node, pos, mode, false, isReturn });
+    }
+
+    // -------------------------------------------- jumping spikes --
+
+    // Real hazards ahead shake, then hop up and land again. Their hitbox
+    // moves with them. Everything goes back in place on restart.
+    void updateHops(float dt) {
+        auto fields = m_fields.self();
+        float const shake = 0.45f, air = 0.6f;
+
+        fields->hopTimer -= dt;
+        if (fields->hopTimer <= 0.f) {
+            fields->hopTimer = randf(1.2f, 2.2f);
+            if (auto obj = this->hazardAhead(160.f, 360.f, 120.f)) {
+                bool busy = std::any_of(fields->hops.begin(), fields->hops.end(), [obj](Hop const& h) { return h.obj == obj; });
+                bool gone = std::any_of(fields->removed.begin(), fields->removed.end(), [obj](Ref<GameObject> const& r) { return r == obj; });
+                if (!busy && !gone) {
+                    fields->hops.push_back({ obj, { static_cast<float>(obj->m_positionX), static_cast<float>(obj->m_positionY) }, 0.f });
+                }
+            }
+        }
+
+        auto& hops = fields->hops;
+        for (size_t i = 0; i < hops.size();) {
+            auto& h = hops[i];
+            h.t += dt;
+            CCPoint at = h.base;
+            if (h.t < shake) {
+                at.x += std::sin(h.t * 90.f) * 1.5f; // telegraph
+            }
+            else if (h.t < shake + air) {
+                float u = (h.t - shake) / air;
+                at.y += 45.f * std::sin(u * 3.14159f);
+            }
+            this->moveObject(h.obj, at);
+            if (h.t >= shake + air) {
+                hops.erase(hops.begin() + i);
+                continue;
+            }
+            i++;
+        }
+    }
+
+    void moveObject(GameObject* obj, CCPoint at) {
+        if (!obj) return;
+        obj->setPosition(at);
+        obj->m_positionX = at.x;
+        obj->m_positionY = at.y;
+        obj->m_isObjectRectDirty = true;
+        obj->m_isOrientedBoxDirty = true;
+        if (obj->m_glowSprite) obj->m_glowSprite->setPosition(at);
+    }
+
+    // Put every hopping hazard back on the ground.
+    void landHops() {
+        for (auto& h : m_fields->hops) this->moveObject(h.obj, h.base);
+        m_fields->hops.clear();
+    }
+
+    // -------------------------------------------- chomp monsters --
+
+    void updateChomps(float dt) {
+        auto fields = m_fields.self();
+        auto fx = fields->fx;
+        if (!fx) return;
+        auto p = posIn(fx, m_player1);
+        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
+        float const warn = 1.2f, open = 1.f;
+
+        fields->chompTimer -= dt;
+        if (fields->chompTimer <= 0.f) {
+            fields->chompTimer = randf(4.5f, 7.f);
+            int key = randInt(0, 1) ? 1327 : 1328;
+            if (auto node = gdMonster(key, 52.f)) {
+                // Off your exact line, so a jump (or not jumping) gets you past.
+                float side = randInt(0, 1) ? 1.f : -1.f;
+                CCPoint pos { p.x + dir * randf(280.f, 360.f), p.y + side * randf(30.f, 60.f) };
+                if (pos.y < p.y && !m_player1->m_isUpsideDown && m_player1->m_isOnGround) pos.y = p.y + randf(30.f, 60.f);
+                node->setPosition(pos);
+                if (m_player1->m_isGoingLeft) node->setScaleX(-1.f);
+                auto obj = node->getChildrenCount() ? static_cast<GameObject*>(node->getChildren()->objectAtIndex(0)) : nullptr;
+                if (obj) {
+                    obj->setOpacity(0);
+                    obj->runAction(CCFadeTo::create(warn, 150)); // ghostly while it winds up
+                }
+                fx->addChild(node, 9);
+                wave(fx, pos, { 255, 60, 60 }, 40.f, 6.f, warn, true, 3);
+                fields->chomps.push_back({ node, obj, pos, 0.f, false });
+            }
+        }
+
+        auto& chomps = fields->chomps;
+        for (size_t i = 0; i < chomps.size();) {
+            auto& c = chomps[i];
+            c.t += dt;
+            if (!c.bit && c.t >= warn) {
+                c.bit = true;
+                if (c.obj) {
+                    c.obj->stopAllActions();
+                    c.obj->setOpacity(255);
+                }
+                c.node->runAction(CCRepeat::create(CCSequence::create(CCScaleBy::create(0.1f, 1.15f, 0.85f), CCScaleBy::create(0.1f, 1.f / 1.15f, 1.f / 0.85f), nullptr), 5));
+                wave(fx, c.pos, { 255, 80, 80 }, 10.f, 45.f, 0.3f, false);
+                playSound("chest07.ogg");
+            }
+            if (c.bit && c.t < warn + open && ccpDistance(p, c.pos) < 30.f) {
+                this->meteorHit(m_player1);
+                return;
+            }
+            if (c.t >= warn + open) {
+                c.node->stopAllActions();
+                c.node->runAction(CCSequence::create(CCScaleTo::create(0.2f, 0.f), CCRemoveSelf::create(), nullptr));
+                chomps.erase(chomps.begin() + i);
+                continue;
+            }
+            i++;
+        }
+    }
+
     // ----------------------------------------------- bouncy death --
 
     void spawnBounce(PlayerObject* player) {
@@ -1551,10 +1847,12 @@ class $modify(WYRBaseGameLayer, GJBaseGameLayer) {
 
 class $modify(WYRPlayerObject, PlayerObject) {
     bool pushButton(PlayerButton button) {
-        if (button == PlayerButton::Jump && isActive("double-jump") && isPlayLayerPlayer(this) && !m_isDead && currentMode(this) == Cube) {
+        bool cube = button == PlayerButton::Jump && isPlayLayerPlayer(this) && !m_isDead && currentMode(this) == Cube;
+        if (cube && (isActive("double-jump") || isActive("random-orbs"))) {
             if (m_isOnGround) g_dj.groundPress = this;
-            else g_dj.pending = this;
+            else if (isActive("double-jump")) g_dj.pending = this;
         }
+        if (button == PlayerButton::Jump && isActive("random-orbs") && isPlayLayerPlayer(this) && !m_isDead) g_orbPress = this;
         return PlayerObject::pushButton(button);
     }
 
