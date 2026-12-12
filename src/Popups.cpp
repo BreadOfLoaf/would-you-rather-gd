@@ -44,6 +44,56 @@ CCLabelBMFont* wrapped(char const* text, char const* font, float width, float sc
     return label;
 }
 
+// Word-wraps `text` into lines no wider than `width` (unscaled units).
+std::string wrapLines(std::string const& text, char const* font, float width) {
+    auto probe = CCLabelBMFont::create("", font);
+    auto measure = [&](std::string const& str) {
+        probe->setString(str.c_str());
+        return probe->getContentSize().width;
+    };
+    std::string out, line, word;
+    std::vector<std::string> words;
+    for (char c : text) {
+        if (c == ' ') { if (!word.empty()) words.push_back(word); word.clear(); }
+        else word += c;
+    }
+    if (!word.empty()) words.push_back(word);
+    for (auto const& w : words) {
+        auto candidate = line.empty() ? w : line + " " + w;
+        if (!line.empty() && measure(candidate) > width) {
+            out += (out.empty() ? "" : "\n") + line;
+            line = w;
+        }
+        else line = candidate;
+    }
+    if (!line.empty()) out += (out.empty() ? "" : "\n") + line;
+    return out;
+}
+
+// Centered multi-line text, as large as possible (up to maxScale) inside a box.
+CCLabelBMFont* boxed(std::string const& text, char const* font, CCSize box, float maxScale) {
+    for (float scale = maxScale; scale > 0.15f; scale -= 0.02f) {
+        auto label = CCLabelBMFont::create(wrapLines(text, font, box.width / scale).c_str(), font);
+        label->setAlignment(kCCTextAlignmentCenter);
+        auto size = label->getContentSize();
+        if (size.width * scale <= box.width && size.height * scale <= box.height) {
+            label->setScale(scale);
+            return label;
+        }
+    }
+    auto label = CCLabelBMFont::create(text.c_str(), font);
+    label->setScale(0.15f);
+    return label;
+}
+
+// GD hides the cursor while playing; show it while a choice is on screen.
+void showCursor(bool show) {
+#if defined(GEODE_IS_WINDOWS) || defined(GEODE_IS_MACOS)
+    if (!show && GameManager::get()->getGameVariable("0024")) return; // "show cursor in-game" is on
+    CCEGLView::get()->showCursor(show);
+#endif
+}
+
 // A coloured rounded panel (falls back to a plain rectangle).
 CCNode* panel(ccColor3B color, CCSize size) {
     if (auto nine = NineSlice::create("square02b_001.png", { 0, 0, 80, 80 })) {
@@ -65,11 +115,12 @@ protected:
     std::vector<CCNode*> m_cards;
     CCMenu* m_menu = nullptr;
     bool m_picked = false;
+    static constexpr float CARD_Y = 280.f / 2.f - 12.f;
 
-    static constexpr float W = 440.f;
-    static constexpr float H = 270.f;
-    static constexpr float CARD_W = 180.f;
-    static constexpr float CARD_H = 150.f;
+    static constexpr float W = 460.f;
+    static constexpr float H = 280.f;
+    static constexpr float CARD_W = 192.f;
+    static constexpr float CARD_H = 172.f;
 
     bool init(std::string level, std::vector<Option const*> pair, std::function<void()> onDone) {
         if (!Popup::init(W, H)) return false;
@@ -77,11 +128,12 @@ protected:
         m_pair = std::move(pair);
         m_onDone = std::move(onDone);
         m_closeBtn->setVisible(false); // you have to choose
+        showCursor(true);
 
         auto title = CCLabelBMFont::create("WOULD YOU RATHER...", "bigFont.fnt");
         title->setColor(GOLD);
         title->setScale(0.f);
-        title->setPosition({ W / 2.f, H - 28.f });
+        title->setPosition({ W / 2.f, H - 30.f });
         m_mainLayer->addChild(title, 5);
         title->runAction(CCEaseBackOut::create(CCScaleTo::create(0.35f, 0.85f)));
 
@@ -92,19 +144,25 @@ protected:
 
         this->buildCards(0.15f);
 
+        auto orBadge = CCNode::create();
+        orBadge->setPosition({ W / 2.f, CARD_Y });
+        m_mainLayer->addChild(orBadge, 4);
+        auto orBg = panel({ 40, 24, 12 }, { 46.f, 46.f });
+        orBg->setPosition({ -23.f, -23.f });
+        orBadge->addChild(orBg);
         auto orLabel = CCLabelBMFont::create("OR", "bigFont.fnt");
-        orLabel->setPosition({ W / 2.f, H / 2.f - 10.f });
-        orLabel->setScale(0.7f);
-        m_mainLayer->addChild(orLabel, 4);
-        orLabel->runAction(CCRepeatForever::create(CCSequence::create(
-            CCScaleTo::create(0.45f, 0.8f), CCScaleTo::create(0.45f, 0.7f), nullptr)));
+        orLabel->setScale(0.6f);
+        orBadge->addChild(orLabel);
+        orBadge->setScale(0.7f);
+        orBadge->runAction(CCRepeatForever::create(CCSequence::create(
+            CCScaleTo::create(0.45f, 1.1f), CCScaleTo::create(0.45f, 1.f), nullptr)));
 
         if (run().rerolls > 0) {
             auto spr = ButtonSprite::create(fmt::format("Reroll ({})", run().rerolls).c_str(), "goldFont.fnt", "GJ_button_04.png", 0.7f);
             spr->setScale(0.7f);
             auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ChoicePopup::onReroll));
             btn->setID("reroll");
-            btn->setPosition({ W / 2.f, 20.f });
+            btn->setPosition({ W / 2.f, 22.f });
             m_menu->addChild(btn);
         }
 
@@ -123,30 +181,35 @@ protected:
 
             card->addChild(panel(i == 0 ? RED : BLUE, { CARD_W, CARD_H }));
 
+            auto shade = i == 0 ? ccColor3B { 120, 22, 22 } : ccColor3B { 22, 50, 130 };
+
+            // Letter badge in the corner.
+            auto badge = panel(shade, { 30.f, 30.f });
+            badge->setPosition({ 8.f, CARD_H - 38.f });
+            card->addChild(badge);
             auto letter = CCLabelBMFont::create(i == 0 ? "A" : "B", "bigFont.fnt");
             letter->setScale(0.55f);
-            letter->setPosition({ 16.f, CARD_H - 16.f });
+            letter->setPosition({ 23.f, CARD_H - 23.f });
             card->addChild(letter);
 
-            auto kind = CCLabelBMFont::create(kindName(opt->kind), "bigFont.fnt");
-            kind->setScale(0.38f);
-            kind->setColor(kindColor(opt->kind));
-            kind->setPosition({ CARD_W / 2.f, CARD_H - 18.f });
-            card->addChild(kind);
-
-            auto name = fitted(opt->name, "bigFont.fnt", CARD_W - 18.f, 0.62f);
-            name->setPosition({ CARD_W / 2.f, CARD_H / 2.f + 16.f });
+            // Name: big Pusab, up to a few lines.
+            auto name = boxed(opt->name, "bigFont.fnt", { CARD_W - 56.f, 46.f }, 0.6f);
+            name->setPosition({ CARD_W / 2.f + 12.f, CARD_H - 30.f });
             card->addChild(name);
 
-            auto desc = wrapped(opt->description, "chatFont.fnt", CARD_W - 22.f, 0.75f);
-            desc->setPosition({ CARD_W / 2.f, CARD_H / 2.f - 28.f });
+            // Description: smaller Pusab on a darker inset.
+            auto inset = panel(shade, { CARD_W - 16.f, CARD_H - 70.f });
+            inset->setPosition({ 8.f, 8.f });
+            card->addChild(inset);
+            auto desc = boxed(opt->description, "bigFont.fnt", { CARD_W - 32.f, CARD_H - 86.f }, 0.42f);
+            desc->setPosition({ CARD_W / 2.f, 8.f + (CARD_H - 70.f) / 2.f });
             card->addChild(desc);
 
             auto btn = CCMenuItemSpriteExtra::create(card, this, menu_selector(ChoicePopup::onPick));
             btn->setTag(i);
             btn->setSizeMult(1.06f);
-            float x = i == 0 ? W / 2.f - CARD_W / 2.f - 20.f : W / 2.f + CARD_W / 2.f + 20.f;
-            btn->setPosition({ x, H / 2.f - 10.f });
+            float x = i == 0 ? W / 2.f - CARD_W / 2.f - 18.f : W / 2.f + CARD_W / 2.f + 18.f;
+            btn->setPosition({ x, CARD_Y });
             m_menu->addChild(btn);
             m_cards.push_back(btn);
 
@@ -157,9 +220,16 @@ protected:
                 CCDelayTime::create(delay + i * 0.15f),
                 CCSpawn::create(
                     CCEaseBackOut::create(CCScaleTo::create(0.3f, 1.f)),
-                    CCEaseBackOut::create(CCRotateTo::create(0.3f, i == 0 ? -3.f : 3.f)),
+                    CCEaseBackOut::create(CCRotateTo::create(0.3f, i == 0 ? -2.f : 2.f)),
                     nullptr
                 ),
+                // gentle idle bob, out of phase between the two cards
+                CCDelayTime::create(i * 0.6f),
+                CCRepeat::create(CCSequence::create(
+                    CCEaseSineInOut::create(CCMoveBy::create(0.6f, { 0.f, 3.f })),
+                    CCEaseSineInOut::create(CCMoveBy::create(0.6f, { 0.f, -3.f })),
+                    nullptr
+                ), 100000),
                 nullptr
             ));
         }
@@ -186,6 +256,7 @@ protected:
         for (int i = 0; i < 2; i++) {
             auto card = m_cards[i];
             card->stopAllActions();
+            card->setPositionY(CARD_Y);
             if (i == picked) {
                 card->runAction(CCSequence::create(
                     CCEaseBackOut::create(CCScaleTo::create(0.2f, 1.15f)),
@@ -226,7 +297,10 @@ protected:
         bool cleanse = std::string_view(chosen->id) == "cleanse";
         this->onClose(nullptr);
         if (cleanse) showCleanse(onDone);
-        else if (onDone) onDone();
+        else {
+            showCursor(false);
+            if (onDone) onDone();
+        }
     }
 
 public:
@@ -286,6 +360,7 @@ protected:
         }
         auto onDone = m_onDone;
         this->onClose(nullptr);
+        showCursor(false);
         if (onDone) onDone();
     }
 
@@ -337,6 +412,7 @@ protected:
 
         float const listW = W - 40.f, listH = H - 100.f;
         auto scroll = ScrollLayer::create({ listW, listH });
+        scroll->setAnchorPoint({ 0.f, 0.f }); // Geode 6 centers it by default
         scroll->setPosition({ 20.f, 42.f });
         content->addChild(scroll);
         auto bg = CCLayerColor::create({ 0, 0, 0, 70 }, listW, listH);
