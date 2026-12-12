@@ -18,11 +18,15 @@ std::vector<Option> const& allOptions() {
         { "ship-wave", "Ships Become Waves", "Every ship portal turns you into a wave instead.", Kind::Curse },
         { "lying-progress", "Lying Progress Bar", "The percentage lies to you. A lot.", Kind::Curse },
         { "meteors", "Meteor Shower", "Meteors rain down on the level. Watch for their shadows.", Kind::Curse },
+        { "snacks", "Snack Run", "Snacks float ahead of you. Miss 3 in one attempt and you starve.", Kind::Curse },
+        { "chaser", "The Chaser", "Something is following you. It gets closer the longer you live.", Kind::Curse },
 
         // ------------------------------------------------- blessings --
         { "shield", "Shield", "Survive one hit. Recharges 30 seconds after use.", Kind::Blessing },
         { "cleanse", "Cleanse", "Remove one curse of your choice.", Kind::Blessing, true },
         { "reroll", "Reroll", "Reroll one future Would You Rather.", Kind::Blessing, true },
+        { "laser-eyes", "Laser Eyes", "Your eyes zap the next spike in front of you. Recharges 30 seconds after use.", Kind::Blessing },
+        { "spikey-friend", "Spikey Friend", "A little spike buddy follows you and eats a spike now and then.", Kind::Blessing },
         { "double-jump", "Double Jump", "Jump in mid-air as a cube. Recharges 30 seconds after use.", Kind::Blessing },
 
         // ----------------------------------------------------- chaos --
@@ -30,6 +34,7 @@ std::vector<Option> const& allOptions() {
         { "hitboxes", "Hitboxes On", "See every hitbox, all the time.", Kind::Chaos },
         { "rgb", "RGB Mode", "Your icon cycles through the rainbow.", Kind::Chaos },
         { "crowd", "Crowd Cheers", "A crowd cheers every time you beat a level.", Kind::Chaos },
+        { "shadow-clone", "Shadow Clone", "A ghost of your last attempt plays alongside you.", Kind::Chaos },
         { "googly-eyes", "Googly Eyes", "Your icon gets googly eyes. That's it.", Kind::Chaos },
         { "narrator", "Backseat Narrator", "Someone has opinions about every death.", Kind::Chaos },
         { "bouncy-death", "Bouncy Death", "When you die, your icon bounces away.", Kind::Chaos },

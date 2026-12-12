@@ -387,6 +387,84 @@ public:
     }
 };
 
+// ------------------------------------------------------- shadow clone --
+
+struct GhostFrame {
+    float t;
+    CCPoint pos;
+    float rotation;
+    int mode;
+    float scale;
+};
+
+// ------------------------------------------------------------- snacks --
+
+struct Snack {
+    CCNode* node;
+    CCPoint pos;
+};
+
+CCNode* makeSnack() {
+    auto node = CCDrawNode::create();
+    if (randInt(0, 1) == 0) {
+        // cookie
+        node->drawDot({ 0.f, 0.f }, 10.5f, { 0.35f, 0.2f, 0.08f, 1.f });
+        node->drawDot({ 0.f, 0.f }, 9.f, { 0.85f, 0.6f, 0.3f, 1.f });
+        for (auto p : { CCPoint { -3.5f, 3.f }, CCPoint { 3.5f, 1.5f }, CCPoint { -1.f, -4.f }, CCPoint { 4.f, -3.5f } })
+            node->drawDot(p, 1.6f, { 0.3f, 0.15f, 0.05f, 1.f });
+    }
+    else {
+        // candy
+        node->drawDot({ -11.f, 0.f }, 4.f, { 1.f, 0.85f, 0.2f, 1.f });
+        node->drawDot({ 11.f, 0.f }, 4.f, { 1.f, 0.85f, 0.2f, 1.f });
+        node->drawDot({ 0.f, 0.f }, 9.5f, { 0.4f, 0.05f, 0.1f, 1.f });
+        node->drawDot({ 0.f, 0.f }, 8.f, { 1.f, 0.25f, 0.35f, 1.f });
+        node->drawDot({ -2.5f, 2.5f }, 2.5f, { 1.f, 1.f, 1.f, 0.85f });
+    }
+    return node;
+}
+
+// ------------------------------------------------------------- chaser --
+
+// An original monster: a dark lumpy blob with glowing eyes and a toothy jaw.
+CCNode* makeChaser(CCNode*& jaw) {
+    auto root = CCNode::create();
+    auto body = CCDrawNode::create();
+    ccColor4F const dark { 0.12f, 0.04f, 0.18f, 1.f };
+    ccColor4F const rim { 0.45f, 0.1f, 0.6f, 1.f };
+    for (auto [p, r] : std::initializer_list<std::pair<CCPoint, float>> {
+             { { 0.f, 0.f }, 78.f }, { { 30.f, 55.f }, 40.f }, { { -20.f, 70.f }, 38.f }, { { 45.f, -45.f }, 36.f } })
+        body->drawDot(p, r + 4.f, rim);
+    for (auto [p, r] : std::initializer_list<std::pair<CCPoint, float>> {
+             { { 0.f, 0.f }, 78.f }, { { 30.f, 55.f }, 40.f }, { { -20.f, 70.f }, 38.f }, { { 45.f, -45.f }, 36.f } })
+        body->drawDot(p, r, dark);
+    // eyes
+    for (auto p : { CCPoint { 38.f, 32.f }, CCPoint { 62.f, 18.f } }) {
+        body->drawDot(p, 11.f, { 1.f, 0.85f, 0.1f, 1.f });
+        body->drawDot(p + CCPoint { 3.f, -1.f }, 4.5f, { 0.f, 0.f, 0.f, 1.f });
+    }
+    // upper teeth
+    for (int i = 0; i < 4; i++) {
+        float x = 30.f + i * 12.f;
+        CCPoint tri[3] = { { x, -4.f }, { x + 10.f, -4.f }, { x + 5.f, -16.f } };
+        body->drawPolygon(tri, 3, { 1.f, 1.f, 1.f, 1.f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
+    }
+    root->addChild(body);
+
+    // lower jaw, opens and closes
+    auto lower = CCDrawNode::create();
+    lower->drawDot({ 40.f, -10.f }, 30.f, dark);
+    for (int i = 0; i < 4; i++) {
+        float x = 26.f + i * 12.f;
+        CCPoint tri[3] = { { x, 4.f }, { x + 10.f, 4.f }, { x + 5.f, 16.f } };
+        lower->drawPolygon(tri, 3, { 1.f, 1.f, 1.f, 1.f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
+    }
+    lower->setPosition({ 0.f, -22.f });
+    root->addChild(lower, -1);
+    jaw = lower;
+    return root;
+}
+
 // ----------------------------------------------------------- narrator --
 
 std::string narratorLine(int percent, int deaths, int lastPercent) {
@@ -466,6 +544,40 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         // RobTop
         float robTimer = 8.f;
+
+        // Effects that survive restarts (ghost, spike buddy)
+        CCNode* persist = nullptr;
+
+        // Hazards removed by Laser Eyes / Spikey Friend; restored every attempt
+        std::vector<Ref<GameObject>> removed;
+
+        // Shadow clone
+        float attemptTime = 0.f;
+        std::vector<GhostFrame> recording;
+        std::vector<GhostFrame> lastAttempt;
+        size_t ghostIndex = 0;
+        int ghostMode = -1;
+        SimplePlayer* ghost = nullptr;
+
+        // Laser eyes
+        AbilityHud laser;
+        float laserScan = 0.f;
+
+        // Spikey friend
+        CCNode* buddy = nullptr;
+        bool buddyBusy = false;
+        float buddyTimer = 10.f;
+
+        // Snack run
+        std::vector<Snack> snacks;
+        float snackTimer = 2.f;
+        int snacksMissed = 0;
+        int snacksEaten = 0;
+        CCLabelBMFont* snackLabel = nullptr;
+
+        // Chaser
+        CCNode* chaser = nullptr;
+        CCNode* chaserJaw = nullptr;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -585,11 +697,61 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }
         }
 
+        // Ability names stack down the top left.
+        float abilityTop = win.height - 8.f;
         if (isActive("shield") && !fields->shield.exists()) {
-            fields->shield.create(m_uiLayer, "SHIELD", win.height - 8.f);
+            fields->shield.create(m_uiLayer, "SHIELD", abilityTop);
+            abilityTop -= 16.f;
         }
         if (isActive("double-jump") && !fields->jump.exists()) {
-            fields->jump.create(m_uiLayer, "DOUBLE JUMP", win.height - (isActive("shield") ? 24.f : 8.f));
+            fields->jump.create(m_uiLayer, "DOUBLE JUMP", abilityTop);
+            abilityTop -= 16.f;
+        }
+        if (isActive("laser-eyes") && !fields->laser.exists()) {
+            fields->laser.create(m_uiLayer, "LASER EYES", abilityTop);
+            abilityTop -= 16.f;
+        }
+
+        if (!fields->persist && m_objectLayer) {
+            fields->persist = CCNode::create();
+            m_objectLayer->addChild(fields->persist, 999);
+        }
+
+        if (isActive("shadow-clone") && !fields->ghost && fields->persist) {
+            fields->ghost = SimplePlayer::create(1);
+            fields->ghost->setColor({ 255, 255, 255 });
+            fields->ghost->setSecondColor({ 160, 160, 160 });
+            fields->ghost->setOpacity(110);
+            fields->ghost->setVisible(false);
+            fields->persist->addChild(fields->ghost, 1);
+        }
+
+        if (isActive("spikey-friend") && !fields->buddy && fields->persist) {
+            auto buddy = CCDrawNode::create();
+            CCPoint outer[3] = { { -11.f, -9.f }, { 11.f, -9.f }, { 0.f, 13.f } };
+            buddy->drawPolygon(outer, 3, { 0.f, 0.f, 0.f, 1.f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
+            CCPoint inner[3] = { { -8.5f, -7.5f }, { 8.5f, -7.5f }, { 0.f, 9.f } };
+            buddy->drawPolygon(inner, 3, { 1.f, 1.f, 1.f, 1.f }, 0.f, { 0.f, 0.f, 0.f, 0.f });
+            buddy->drawDot({ -2.5f, -2.f }, 1.6f, { 0.f, 0.f, 0.f, 1.f });
+            buddy->drawDot({ 2.5f, -2.f }, 1.6f, { 0.f, 0.f, 0.f, 1.f });
+            buddy->setPosition(posIn(fields->persist, m_player1) + CCPoint { -30.f, 40.f });
+            fields->persist->addChild(buddy, 2);
+            fields->buddy = buddy;
+        }
+
+        if (isActive("snacks") && !fields->snackLabel) {
+            auto label = CCLabelBMFont::create("", "bigFont.fnt");
+            label->setScale(0.4f);
+            label->setAnchorPoint({ 0.f, 0.f });
+            label->setPosition({ 8.f, 8.f });
+            m_uiLayer->addChild(label, 100);
+            fields->snackLabel = label;
+        }
+
+        if (isActive("chaser") && !fields->chaser) {
+            fields->chaser = makeChaser(fields->chaserJaw);
+            fields->chaser->setPosition({ -140.f, win.height / 2.f });
+            m_uiLayer->addChild(fields->chaser, 50);
         }
     }
 
@@ -621,6 +783,34 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->lastX = -1.f;
         fields->vx = 0.f;
 
+        // Shadow clone: the attempt that just ended becomes the ghost.
+        if (fields->recording.size() > 30) fields->lastAttempt = std::move(fields->recording);
+        fields->recording.clear();
+        fields->attemptTime = 0.f;
+        fields->ghostIndex = 0;
+        fields->ghostMode = -1;
+
+        fields->laser.reset();
+        fields->laserScan = 0.f;
+
+        if (fields->buddy) {
+            fields->buddy->stopAllActions();
+            fields->buddy->setScale(1.f);
+            fields->buddyBusy = false;
+        }
+        fields->buddyTimer = randf(8.f, 14.f);
+
+        fields->snacks.clear(); // their nodes live in fx, cleared on reset
+        fields->snackTimer = 2.f;
+        fields->snacksMissed = 0;
+        fields->snacksEaten = 0;
+        this->updateSnackLabel();
+
+        if (fields->chaser) {
+            fields->chaser->stopAllActions();
+            fields->chaser->setPositionX(-140.f);
+        }
+
         if (isActive("random-icon")) {
             rollIcons();
             for (auto p : { m_player1, m_player2 }) {
@@ -643,6 +833,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void resetLevel() {
         if (m_fields->fx) m_fields->fx->removeAllChildren();
+        this->restoreHazards();
         PlayLayer::resetLevel();
         if (m_fields->begun) this->newAttempt();
     }
@@ -695,6 +886,14 @@ class $modify(WYRPlayLayer, PlayLayer) {
                 this->spawnMeteor();
             }
         }
+
+        fields->laser.tick(dt);
+        fields->attemptTime += dt;
+        if (isActive("shadow-clone")) this->updateShadowClone();
+        if (isActive("laser-eyes")) this->updateLaser(dt);
+        if (isActive("spikey-friend")) this->updateBuddy(dt);
+        if (isActive("snacks")) this->updateSnacks(dt);
+        if (isActive("chaser")) this->updateChaser(dt);
 
         if (isActive("robtop")) {
             fields->robTimer -= dt;
@@ -757,6 +956,15 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void onDeath(PlayerObject* player) {
         auto fields = m_fields.self();
+        if (fields->chaser) {
+            fields->chaser->stopAllActions();
+            fields->chaser->runAction(CCSequence::create(
+                CCEaseIn::create(CCMoveBy::create(0.18f, { 60.f, 0.f }), 2.f),
+                CCMoveBy::create(0.4f, { -60.f, 0.f }),
+                nullptr
+            ));
+            if (fields->chaserJaw) fields->chaserJaw->runAction(CCSequence::create(CCMoveTo::create(0.1f, { 0.f, -40.f }), CCMoveTo::create(0.1f, { 0.f, -14.f }), nullptr));
+        }
         if (isActive("bouncy-death")) this->spawnBounce(player);
         if (isActive("narrator")) {
             int percent = static_cast<int>(this->getCurrentPercent());
@@ -843,6 +1051,232 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (!fields->meteorObject) fields->meteorObject = GameObject::createWithKey(8);
         if (!fields->meteorObject) return;
         this->destroyPlayer(player, fields->meteorObject);
+    }
+
+    // ------------------------------------------- removing hazards --
+
+    // The nearest spike/saw in front of the player, between min and max units ahead.
+    GameObject* hazardAhead(float minAhead, float maxAhead, float maxDy) {
+        if (!m_objects || !m_player1) return nullptr;
+        float px = m_player1->getPositionX(), py = m_player1->getPositionY();
+        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
+        GameObject* best = nullptr;
+        float bestDx = maxAhead;
+        for (auto obj : CCArrayExt<GameObject*>(m_objects)) {
+            if (!obj || obj->m_objectType != GameObjectType::Hazard || !obj->isVisible()) continue;
+            float dx = (static_cast<float>(obj->m_positionX) - px) * dir;
+            if (dx < minAhead || dx > bestDx) continue;
+            if (std::abs(static_cast<float>(obj->m_positionY) - py) > maxDy) continue;
+            best = obj;
+            bestDx = dx;
+        }
+        return best;
+    }
+
+    // Takes a hazard out of the level until the next attempt.
+    void removeHazard(GameObject* obj) {
+        if (!obj) return;
+        m_fields->removed.push_back(obj);
+        this->removeObjectFromSection(obj);
+        obj->setVisible(false);
+    }
+
+    void restoreHazards() {
+        auto& removed = m_fields->removed;
+        for (auto& obj : removed) {
+            obj->setVisible(true);
+            this->addToSection(obj);
+        }
+        removed.clear();
+    }
+
+    CCPoint objectPosIn(CCNode* node, GameObject* obj) {
+        CCPoint p { static_cast<float>(obj->m_positionX), static_cast<float>(obj->m_positionY) };
+        auto parent = m_player1 ? m_player1->getParent() : nullptr;
+        if (!parent || !node) return p;
+        return node->convertToNodeSpace(parent->convertToWorldSpace(p));
+    }
+
+    // ----------------------------------------------- shadow clone --
+
+    void updateShadowClone() {
+        auto fields = m_fields.self();
+        auto layer = fields->persist;
+        if (!layer) return;
+        if (fields->recording.size() < 30000) {
+            fields->recording.push_back({ fields->attemptTime, posIn(layer, m_player1), m_player1->getRotation(), currentMode(m_player1), m_player1->m_vehicleSize });
+        }
+
+        auto ghost = fields->ghost;
+        auto const& frames = fields->lastAttempt;
+        if (!ghost) return;
+        if (frames.empty() || fields->attemptTime > frames.back().t) {
+            ghost->setVisible(false);
+            return;
+        }
+        auto& i = fields->ghostIndex;
+        while (i + 1 < frames.size() && frames[i + 1].t <= fields->attemptTime) i++;
+        auto const& f = frames[i];
+        if (f.mode != fields->ghostMode) {
+            fields->ghostMode = f.mode;
+            ghost->updatePlayerFrame(iconIdFor(f.mode), iconTypeFor(f.mode));
+            ghost->setOpacity(110);
+        }
+        ghost->setVisible(true);
+        ghost->setPosition(f.pos);
+        ghost->setRotation(f.rotation);
+        ghost->setScale(f.scale);
+    }
+
+    // ------------------------------------------------- laser eyes --
+
+    void updateLaser(float dt) {
+        auto fields = m_fields.self();
+        if (!fields->laser.ready()) return;
+        fields->laserScan -= dt;
+        if (fields->laserScan > 0.f) return;
+        fields->laserScan = 0.12f;
+        auto target = this->hazardAhead(50.f, 170.f, 45.f);
+        if (!target || !fields->fx) return;
+
+        auto from = posIn(fields->fx, m_player1);
+        auto to = objectPosIn(fields->fx, target);
+        auto diff = to - from;
+        float len = std::sqrt(diff.x * diff.x + diff.y * diff.y);
+        float angle = std::atan2(diff.y, diff.x) * 180.f / 3.14159f;
+
+        // Beam: a red bar with a hot core, from your eyes to the spike.
+        for (auto [h, color] : { std::pair { 7.f, ccColor4B { 255, 40, 40, 200 } }, std::pair { 3.f, ccColor4B { 255, 230, 220, 255 } } }) {
+            auto beam = CCLayerColor::create(color, len, h);
+            beam->ignoreAnchorPointForPosition(false);
+            beam->setAnchorPoint({ 0.f, 0.5f });
+            beam->setPosition(from);
+            beam->setRotation(-angle);
+            fields->fx->addChild(beam, 15);
+            beam->runAction(CCSequence::create(CCDelayTime::create(0.08f), CCFadeOut::create(0.2f), CCRemoveSelf::create(), nullptr));
+        }
+        burst(fields->fx, to, { 1.f, 0.3f, 0.2f, 0.9f }, 22.f);
+        this->removeHazard(target);
+        fields->laser.use();
+        playSound("explode_11.ogg");
+    }
+
+    // ---------------------------------------------- spikey friend --
+
+    void updateBuddy(float dt) {
+        auto fields = m_fields.self();
+        auto buddy = fields->buddy;
+        if (!buddy || !fields->persist) return;
+        if (!fields->buddyBusy) {
+            // follow just behind and above you, with a bit of bob
+            auto home = posIn(fields->persist, m_player1)
+                + CCPoint { m_player1->m_isGoingLeft ? 30.f : -30.f, 38.f + 4.f * std::sin(fields->attemptTime * 4.f) };
+            auto pos = buddy->getPosition();
+            float k = std::min(1.f, dt * 8.f);
+            buddy->setPosition(pos + (home - pos) * k);
+        }
+        fields->buddyTimer -= dt;
+        if (fields->buddyTimer > 0.f || fields->buddyBusy) return;
+        auto target = this->hazardAhead(120.f, 380.f, 90.f);
+        if (!target) {
+            fields->buddyTimer = 0.5f; // look again soon
+            return;
+        }
+        fields->buddyTimer = randf(15.f, 22.f);
+        fields->buddyBusy = true;
+        auto to = objectPosIn(fields->persist, target);
+        Ref<GameObject> obj = target;
+        auto self = this;
+        buddy->runAction(CCSequence::create(
+            CCEaseInOut::create(CCMoveTo::create(0.45f, to + CCPoint { 0.f, 10.f }), 2.f),
+            CallFuncExt::create([self, obj, to] {
+                auto f = static_cast<WYRPlayLayer*>(self)->m_fields.self();
+                if (f->fx) burst(f->fx, static_cast<WYRPlayLayer*>(self)->objectPosIn(f->fx, obj), { 1.f, 1.f, 1.f, 0.9f }, 18.f);
+                static_cast<WYRPlayLayer*>(self)->removeHazard(obj);
+                playSound("chest07.ogg");
+            }),
+            CCScaleTo::create(0.08f, 1.4f),
+            CCScaleTo::create(0.12f, 1.f),
+            CallFuncExt::create([self] { static_cast<WYRPlayLayer*>(self)->m_fields->buddyBusy = false; }),
+            nullptr
+        ));
+    }
+
+    // -------------------------------------------------- snack run --
+
+    void updateSnackLabel() {
+        auto fields = m_fields.self();
+        if (!fields->snackLabel) return;
+        fields->snackLabel->setString(fmt::format("SNACKS {}   MISSED {}/3", fields->snacksEaten, fields->snacksMissed).c_str());
+        fields->snackLabel->setColor(fields->snacksMissed >= 2 ? ccColor3B { 255, 90, 90 } : ccColor3B { 255, 255, 255 });
+    }
+
+    void updateSnacks(float dt) {
+        auto fields = m_fields.self();
+        auto fx = fields->fx;
+        if (!fx) return;
+        auto p = posIn(fx, m_player1);
+        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
+
+        fields->snackTimer -= dt;
+        if (fields->snackTimer <= 0.f) {
+            fields->snackTimer = randf(2.6f, 3.6f);
+            auto node = makeSnack();
+            CCPoint pos { p.x + dir * 260.f, p.y + randf(-10.f, 10.f) };
+            node->setPosition(pos);
+            node->setScale(0.f);
+            fx->addChild(node, 8);
+            node->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
+            node->runAction(CCRepeatForever::create(CCSequence::create(CCRotateTo::create(0.5f, 12.f), CCRotateTo::create(0.5f, -12.f), nullptr)));
+            fields->snacks.push_back({ node, pos });
+        }
+
+        auto& snacks = fields->snacks;
+        for (size_t i = 0; i < snacks.size();) {
+            auto& s = snacks[i];
+            bool eaten = ccpDistance(p, s.pos) < 28.f;
+            bool missed = !eaten && (p.x - s.pos.x) * dir > 30.f;
+            if (!eaten && !missed) {
+                i++;
+                continue;
+            }
+            if (eaten) {
+                fields->snacksEaten++;
+                burst(fx, s.pos, { 1.f, 0.9f, 0.5f, 0.9f }, 16.f);
+                s.node->removeFromParent();
+                playSound("counter003.ogg");
+            }
+            else {
+                fields->snacksMissed++;
+                s.node->stopAllActions();
+                s.node->runAction(CCSequence::create(
+                    CCSpawn::create(CCMoveBy::create(0.5f, { 0.f, -60.f }), CCScaleTo::create(0.5f, 0.f), nullptr),
+                    CCRemoveSelf::create(),
+                    nullptr
+                ));
+            }
+            snacks.erase(snacks.begin() + i);
+            this->updateSnackLabel();
+            if (fields->snacksMissed >= 3) {
+                this->meteorHit(m_player1); // starved
+                return;
+            }
+        }
+    }
+
+    // ----------------------------------------------------- chaser --
+
+    void updateChaser(float dt) {
+        auto fields = m_fields.self();
+        auto chaser = fields->chaser;
+        if (!chaser || chaser->numberOfRunningActions() > 0) return;
+        auto win = CCDirector::get()->getWinSize();
+        // creeps in over 45 seconds, never fully on screen
+        float closeness = std::min(1.f, fields->attemptTime / 45.f);
+        float t = fields->attemptTime;
+        chaser->setPosition({ -140.f + 95.f * closeness + 6.f * std::sin(t * 1.7f), win.height / 2.f + 14.f * std::sin(t * 1.1f) });
+        chaser->setRotation(4.f * std::sin(t * 2.3f));
+        if (fields->chaserJaw) fields->chaserJaw->setPositionY(-14.f - 8.f * (0.5f + 0.5f * std::sin(t * 6.f)));
     }
 
     // ----------------------------------------------- bouncy death --

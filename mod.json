@@ -8,7 +8,7 @@
 	},
 	"id": "breadstix.would-you-rather",
 	"name": "Would You Rather",
-	"version": "v0.2.0",
+	"version": "v0.3.0",
 	"developer": "Breadstix",
 	"description": "Beat Geometry Dash with Would You Rather: every new level makes you pick between two random curses, blessings or chaos, and they stack for the whole run.",
 	"settings": {
