@@ -474,10 +474,10 @@ CCNode* gdMonster(int key, float height) {
     obj->setObjectColor({ 0, 0, 0 });
     obj->setChildColor({ 255, 255, 255 });
     float h = obj->getContentSize().height;
-    if (h > 1.f) obj->setScale(height / h);
+    if (height > 0.f && h > 1.f) obj->setScale(height / h); // height <= 0: GD's normal size
     auto root = CCNode::create();
     root->addChild(obj);
-    root->setContentSize({ obj->getContentSize().width * obj->getScale(), height });
+    root->setContentSize({ obj->getContentSize().width * obj->getScale(), h * obj->getScale() });
     return root;
 }
 
@@ -772,17 +772,19 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->snackLabel = label;
         }
 
-        if (isActive("chaser") && !fields->chaser) {
-            if (auto monster = gdMonster(918, 170.f)) {
+        // The Monster lives in the level itself, at GD's normal object size.
+        if (isActive("chaser") && !fields->chaser && fields->persist) {
+            if (auto monster = gdMonster(918, 0.f)) {
                 fields->chaser = monster;
-                fields->chaserW = std::max(80.f, monster->getContentSize().width);
+                fields->chaserW = std::max(40.f, monster->getContentSize().width);
             }
             else {
                 fields->chaser = makeChaser(fields->chaserJaw); // fallback
-                fields->chaserW = 160.f;
+                fields->chaser->setScale(0.6f);
+                fields->chaserW = 100.f;
             }
-            fields->chaser->setPosition({ -fields->chaserW, win.height / 2.f });
-            m_uiLayer->addChild(fields->chaser, 50);
+            fields->chaser->setPosition(posIn(fields->persist, m_player1) - CCPoint { 400.f, 0.f });
+            fields->persist->addChild(fields->chaser, 3);
         }
     }
 
@@ -839,8 +841,10 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         if (fields->chaser) {
             fields->chaser->stopAllActions();
-            fields->chaser->setPositionX(-fields->chaserW);
-            fields->chaser->setScaleY(1.f);
+            fields->chaser->setScaleX(fields->chaserJaw ? 0.6f : 1.f);
+            fields->chaser->setScaleY(fields->chaserJaw ? 0.6f : 1.f);
+            fields->chaser->setRotation(0.f);
+            if (fields->persist) fields->chaser->setPosition(posIn(fields->persist, m_player1) - CCPoint { 400.f, 0.f });
         }
 
         if (isActive("random-icon")) {
@@ -876,7 +880,9 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (!fields->begun) return;
 
         if (isActive("hitboxes")) {
+            // GD only draws hitboxes itself in practice mode, so draw them here.
             m_isDebugDrawEnabled = true;
+            GJBaseGameLayer::updateDebugDraw();
             if (m_debugDrawNode) m_debugDrawNode->setVisible(true);
         }
 
@@ -988,11 +994,20 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void onDeath(PlayerObject* player) {
         auto fields = m_fields.self();
-        if (fields->chaser) {
-            fields->chaser->stopAllActions();
-            fields->chaser->runAction(CCSequence::create(
-                CCEaseIn::create(CCMoveBy::create(0.18f, { 60.f, 0.f }), 2.f),
-                CCMoveBy::create(0.4f, { -60.f, 0.f }),
+        if (fields->chaser && fields->persist) {
+            // Lunge onto you so the jaws close right over the icon, then chomp.
+            auto chaser = fields->chaser;
+            float sx = chaser->getScaleX(), sy = chaser->getScaleY();
+            auto bite = posIn(fields->persist, player) - CCPoint { fields->chaserW * sx * 0.25f, 0.f };
+            chaser->stopAllActions();
+            chaser->setRotation(0.f);
+            chaser->runAction(CCSequence::create(
+                CCEaseIn::create(CCMoveTo::create(0.22f, bite), 2.2f),
+                CCRepeat::create(CCSequence::create(
+                    CCScaleTo::create(0.07f, sx * 1.08f, sy * 0.82f),
+                    CCScaleTo::create(0.07f, sx, sy),
+                    nullptr
+                ), 3),
                 nullptr
             ));
             if (fields->chaserJaw) fields->chaserJaw->runAction(CCSequence::create(CCMoveTo::create(0.1f, { 0.f, -40.f }), CCMoveTo::create(0.1f, { 0.f, -14.f }), nullptr));
@@ -1301,18 +1316,20 @@ class $modify(WYRPlayLayer, PlayLayer) {
     void updateChaser(float dt) {
         auto fields = m_fields.self();
         auto chaser = fields->chaser;
-        if (!chaser || chaser->numberOfRunningActions() > 0) return;
-        auto win = CCDirector::get()->getWinSize();
-        // creeps in over 45 seconds, never fully on screen
+        if (!chaser || !fields->persist || chaser->numberOfRunningActions() > 0) return;
+        // Creeps up behind you over 45 seconds: from off screen to just
+        // behind your icon.
         float closeness = std::min(1.f, fields->attemptTime / 45.f);
         float t = fields->attemptTime;
-        // hidden just off the left edge -> a bit over half of it on screen
-        float w = fields->chaserW;
-        float x = -w * 0.6f + w * 0.85f * closeness;
-        chaser->setPosition({ x + 6.f * std::sin(t * 1.7f), win.height / 2.f + 14.f * std::sin(t * 1.1f) });
-        chaser->setRotation(4.f * std::sin(t * 2.3f));
-        // breathing / chomping squash when there's no jaw to move
-        if (!fields->chaserJaw) chaser->setScaleY(1.f + 0.05f * std::sin(t * 6.f));
+        float w = fields->chaserW * chaser->getScaleX();
+        float gap = 330.f + (w * 0.5f + 45.f - 330.f) * closeness;
+        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
+        auto p = posIn(fields->persist, m_player1);
+        CCPoint target { p.x - dir * (gap + 6.f * std::sin(t * 1.7f)), p.y + 8.f * std::sin(t * 1.1f) };
+        auto pos = chaser->getPosition();
+        float k = std::min(1.f, dt * 5.f);
+        chaser->setPosition({ target.x, pos.y + (target.y - pos.y) * k }); // keeps pace, floats to your height
+        chaser->setRotation(3.f * std::sin(t * 2.3f));
         if (fields->chaserJaw) fields->chaserJaw->setPositionY(-14.f - 8.f * (0.5f + 0.5f * std::sin(t * 6.f)));
     }
 
