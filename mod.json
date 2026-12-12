@@ -1,0 +1,22 @@
+{
+	"geode": "5.11.2",
+	"gd": {
+		"win": "2.2081",
+		"android": "2.2081",
+		"mac": "2.2081",
+		"ios": "2.2081"
+	},
+	"id": "breadstix.would-you-rather",
+	"name": "Would You Rather",
+	"version": "v0.1.0",
+	"developer": "Breadstix",
+	"description": "Beat Geometry Dash with Would You Rather: every new level makes you pick between two random curses, blessings or chaos, and they stack for the whole run.",
+	"settings": {
+		"freestyle": {
+			"type": "bool",
+			"name": "Freestyle (Safe Mode)",
+			"description": "Play with the Would You Rather effects on any level <cy>without saving anything</c>: no progress, completions, coins or stars. Turn off for a real run, where completions count.",
+			"default": false
+		}
+	}
+}

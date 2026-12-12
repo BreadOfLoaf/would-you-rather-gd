@@ -1,0 +1,448 @@
+#include "WYR.hpp"
+
+#include <Geode/ui/NineSlice.hpp>
+
+using namespace geode::prelude;
+
+namespace wyr {
+
+namespace {
+
+ccColor3B const RED = { 225, 55, 55 };
+ccColor3B const BLUE = { 55, 115, 240 };
+ccColor3B const GOLD = { 255, 214, 64 };
+
+ccColor3B kindColor(Kind kind) {
+    switch (kind) {
+        case Kind::Curse: return { 255, 120, 120 };
+        case Kind::Blessing: return { 120, 255, 140 };
+        case Kind::Chaos: return { 215, 150, 255 };
+    }
+    return { 255, 255, 255 };
+}
+
+char const* kindName(Kind kind) {
+    switch (kind) {
+        case Kind::Curse: return "CURSE";
+        case Kind::Blessing: return "BLESSING";
+        case Kind::Chaos: return "CHAOS";
+    }
+    return "";
+}
+
+CCLabelBMFont* fitted(char const* text, char const* font, float maxW, float maxScale) {
+    auto label = CCLabelBMFont::create(text, font);
+    float w = label->getContentSize().width;
+    label->setScale(w > 0 ? std::min(maxScale, maxW / w) : maxScale);
+    return label;
+}
+
+// Wrapped text, scaled to fit a box.
+CCLabelBMFont* wrapped(char const* text, char const* font, float width, float scale) {
+    auto label = CCLabelBMFont::create(text, font, width / scale, kCCTextAlignmentCenter);
+    label->setScale(scale);
+    return label;
+}
+
+// A coloured rounded panel (falls back to a plain rectangle).
+CCNode* panel(ccColor3B color, CCSize size) {
+    if (auto nine = NineSlice::create("square02b_001.png", { 0, 0, 80, 80 })) {
+        nine->setContentSize(size);
+        nine->setColor(color);
+        nine->setAnchorPoint({ 0.f, 0.f });
+        return nine;
+    }
+    return CCLayerColor::create({ color.r, color.g, color.b, 255 }, size.width, size.height);
+}
+
+// ------------------------------------------------------------ choice --
+
+class ChoicePopup : public Popup {
+protected:
+    std::string m_level;
+    std::function<void()> m_onDone;
+    std::vector<Option const*> m_pair;
+    std::vector<CCNode*> m_cards;
+    CCMenu* m_menu = nullptr;
+    bool m_picked = false;
+
+    static constexpr float W = 440.f;
+    static constexpr float H = 270.f;
+    static constexpr float CARD_W = 180.f;
+    static constexpr float CARD_H = 150.f;
+
+    bool init(std::string level, std::vector<Option const*> pair, std::function<void()> onDone) {
+        if (!Popup::init(W, H)) return false;
+        m_level = std::move(level);
+        m_pair = std::move(pair);
+        m_onDone = std::move(onDone);
+        m_closeBtn->setVisible(false); // you have to choose
+
+        auto title = CCLabelBMFont::create("WOULD YOU RATHER...", "bigFont.fnt");
+        title->setColor(GOLD);
+        title->setScale(0.f);
+        title->setPosition({ W / 2.f, H - 28.f });
+        m_mainLayer->addChild(title, 5);
+        title->runAction(CCEaseBackOut::create(CCScaleTo::create(0.35f, 0.85f)));
+
+        m_menu = CCMenu::create();
+        m_menu->setPosition({ 0.f, 0.f });
+        m_menu->setContentSize({ W, H });
+        m_mainLayer->addChild(m_menu, 2);
+
+        this->buildCards(0.15f);
+
+        auto orLabel = CCLabelBMFont::create("OR", "bigFont.fnt");
+        orLabel->setPosition({ W / 2.f, H / 2.f - 10.f });
+        orLabel->setScale(0.7f);
+        m_mainLayer->addChild(orLabel, 4);
+        orLabel->runAction(CCRepeatForever::create(CCSequence::create(
+            CCScaleTo::create(0.45f, 0.8f), CCScaleTo::create(0.45f, 0.7f), nullptr)));
+
+        if (run().rerolls > 0) {
+            auto spr = ButtonSprite::create(fmt::format("Reroll ({})", run().rerolls).c_str(), "goldFont.fnt", "GJ_button_04.png", 0.7f);
+            spr->setScale(0.7f);
+            auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ChoicePopup::onReroll));
+            btn->setID("reroll");
+            btn->setPosition({ W / 2.f, 20.f });
+            m_menu->addChild(btn);
+        }
+
+        playSound("playSound_01.ogg");
+        return true;
+    }
+
+    void buildCards(float delay) {
+        for (auto card : m_cards) card->removeFromParent();
+        m_cards.clear();
+
+        for (int i = 0; i < 2; i++) {
+            auto opt = m_pair[i];
+            auto card = CCNode::create();
+            card->setContentSize({ CARD_W, CARD_H });
+
+            card->addChild(panel(i == 0 ? RED : BLUE, { CARD_W, CARD_H }));
+
+            auto letter = CCLabelBMFont::create(i == 0 ? "A" : "B", "bigFont.fnt");
+            letter->setScale(0.55f);
+            letter->setPosition({ 16.f, CARD_H - 16.f });
+            card->addChild(letter);
+
+            auto kind = CCLabelBMFont::create(kindName(opt->kind), "bigFont.fnt");
+            kind->setScale(0.38f);
+            kind->setColor(kindColor(opt->kind));
+            kind->setPosition({ CARD_W / 2.f, CARD_H - 18.f });
+            card->addChild(kind);
+
+            auto name = fitted(opt->name, "bigFont.fnt", CARD_W - 18.f, 0.62f);
+            name->setPosition({ CARD_W / 2.f, CARD_H / 2.f + 16.f });
+            card->addChild(name);
+
+            auto desc = wrapped(opt->description, "chatFont.fnt", CARD_W - 22.f, 0.75f);
+            desc->setPosition({ CARD_W / 2.f, CARD_H / 2.f - 28.f });
+            card->addChild(desc);
+
+            auto btn = CCMenuItemSpriteExtra::create(card, this, menu_selector(ChoicePopup::onPick));
+            btn->setTag(i);
+            btn->setSizeMult(1.06f);
+            float x = i == 0 ? W / 2.f - CARD_W / 2.f - 20.f : W / 2.f + CARD_W / 2.f + 20.f;
+            btn->setPosition({ x, H / 2.f - 10.f });
+            m_menu->addChild(btn);
+            m_cards.push_back(btn);
+
+            // Cards slam in from their side.
+            btn->setScale(0.f);
+            btn->setRotation(i == 0 ? -12.f : 12.f);
+            btn->runAction(CCSequence::create(
+                CCDelayTime::create(delay + i * 0.15f),
+                CCSpawn::create(
+                    CCEaseBackOut::create(CCScaleTo::create(0.3f, 1.f)),
+                    CCEaseBackOut::create(CCRotateTo::create(0.3f, i == 0 ? -3.f : 3.f)),
+                    nullptr
+                ),
+                nullptr
+            ));
+        }
+    }
+
+    void onReroll(CCObject* sender) {
+        if (m_picked || run().rerolls <= 0) return;
+        auto pair = drawPair();
+        if (pair.empty()) return;
+        run().rerolls--;
+        saveRun();
+        m_pair = pair;
+        this->buildCards(0.f);
+        if (auto btn = typeinfo_cast<CCNode*>(sender)) btn->removeFromParent();
+        playSound("playSound_01.ogg");
+    }
+
+    void onPick(CCObject* sender) {
+        if (m_picked) return;
+        m_picked = true;
+        int picked = sender->getTag();
+        playSound("highscoreGet02.ogg");
+
+        for (int i = 0; i < 2; i++) {
+            auto card = m_cards[i];
+            card->stopAllActions();
+            if (i == picked) {
+                card->runAction(CCSequence::create(
+                    CCEaseBackOut::create(CCScaleTo::create(0.2f, 1.15f)),
+                    CCRepeat::create(CCSequence::create(CCRotateTo::create(0.06f, -4.f), CCRotateTo::create(0.06f, 4.f), nullptr), 3),
+                    CCRotateTo::create(0.06f, 0.f),
+                    nullptr
+                ));
+            }
+            else {
+                card->runAction(CCSpawn::create(
+                    CCScaleTo::create(0.3f, 0.7f),
+                    CCMoveBy::create(0.3f, { 0.f, -30.f }),
+                    nullptr
+                ));
+                auto dim = CCLayerColor::create({ 0, 0, 0, 0 }, CARD_W, CARD_H);
+                static_cast<CCMenuItemSpriteExtra*>(card)->getNormalImage()->addChild(dim, 50);
+                dim->runAction(CCFadeTo::create(0.3f, 170));
+            }
+        }
+
+        Ref<ChoicePopup> self = this;
+        this->runAction(CCSequence::create(
+            CCDelayTime::create(1.0f),
+            CallFuncExt::create([self, picked] { self->finish(picked); }),
+            nullptr
+        ));
+    }
+
+    void finish(int picked) {
+        auto& r = run();
+        auto chosen = m_pair[picked];
+        r.log.push_back({ m_level, m_pair[0]->id, m_pair[1]->id, picked });
+        activate(chosen->id);
+        if (std::string_view(chosen->id) == "reroll") r.rerolls++;
+        saveRun();
+
+        auto onDone = m_onDone;
+        bool cleanse = std::string_view(chosen->id) == "cleanse";
+        this->onClose(nullptr);
+        if (cleanse) showCleanse(onDone);
+        else if (onDone) onDone();
+    }
+
+public:
+    static ChoicePopup* create(std::string level, std::vector<Option const*> pair, std::function<void()> onDone) {
+        auto ret = new ChoicePopup();
+        if (ret->init(std::move(level), std::move(pair), std::move(onDone))) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+
+    void keyBackClicked() override {} // no escaping the choice
+
+    static void showCleanse(std::function<void()> onDone);
+};
+
+// ----------------------------------------------------------- cleanse --
+
+class CleansePopup : public Popup {
+protected:
+    std::function<void()> m_onDone;
+
+    bool init(std::function<void()> onDone) {
+        std::vector<std::string> curses;
+        for (auto const& id : run().active) {
+            if (auto opt = findOption(id); opt && opt->kind == Kind::Curse) curses.push_back(id);
+        }
+        float const h = 90.f + curses.size() * 34.f;
+        if (!Popup::init(300.f, h)) return false;
+        m_onDone = std::move(onDone);
+        m_closeBtn->setVisible(false);
+        this->setTitle("Cleanse: remove a curse", "goldFont.fnt", 0.8f, 20.f);
+
+        auto menu = CCMenu::create();
+        menu->setPosition({ 0.f, 0.f });
+        menu->setContentSize({ 300.f, h });
+        m_mainLayer->addChild(menu);
+        for (size_t i = 0; i < curses.size(); i++) {
+            auto opt = findOption(curses[i]);
+            auto spr = ButtonSprite::create(opt->name, "bigFont.fnt", "GJ_button_06.png", 0.6f);
+            spr->setScale(0.7f);
+            auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(CleansePopup::onPick));
+            btn->setUserObject(CCString::create(curses[i]));
+            btn->setPosition({ 150.f, h - 60.f - i * 34.f });
+            menu->addChild(btn);
+        }
+        return true;
+    }
+
+    void onPick(CCObject* sender) {
+        if (auto id = typeinfo_cast<CCString*>(static_cast<CCNode*>(sender)->getUserObject())) {
+            deactivate(id->getCString());
+            saveRun();
+            playSound("highscoreGet02.ogg");
+        }
+        auto onDone = m_onDone;
+        this->onClose(nullptr);
+        if (onDone) onDone();
+    }
+
+public:
+    static CleansePopup* create(std::function<void()> onDone) {
+        auto ret = new CleansePopup();
+        if (ret->init(std::move(onDone))) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+
+    void keyBackClicked() override {}
+};
+
+void ChoicePopup::showCleanse(std::function<void()> onDone) {
+    CleansePopup::create(std::move(onDone))->show();
+}
+
+// ----------------------------------------------------------- run log --
+
+class RunLogPopup : public Popup {
+protected:
+    static constexpr float W = 400.f;
+    static constexpr float H = 280.f;
+
+    bool init() {
+        if (!Popup::init(W, H)) return false;
+        this->setTitle("Run Log", "goldFont.fnt", 0.9f, 20.f);
+        this->build();
+        return true;
+    }
+
+    void build() {
+        if (auto old = m_mainLayer->getChildByID("log-content")) old->removeFromParent();
+        auto content = CCNode::create();
+        content->setID("log-content");
+        m_mainLayer->addChild(content);
+
+        auto const& r = run();
+        auto mode = CCLabelBMFont::create(
+            freestyle() ? "Freestyle (safe mode: nothing saves)" : fmt::format("Run  -  {} picks  -  {} rerolls", r.log.size(), r.rerolls).c_str(),
+            "bigFont.fnt");
+        mode->setScale(0.35f);
+        mode->setPosition({ W / 2.f, H - 44.f });
+        content->addChild(mode);
+
+        float const listW = W - 40.f, listH = H - 100.f;
+        auto scroll = ScrollLayer::create({ listW, listH });
+        scroll->setPosition({ 20.f, 42.f });
+        content->addChild(scroll);
+        auto bg = CCLayerColor::create({ 0, 0, 0, 70 }, listW, listH);
+        bg->setPosition({ 20.f, 42.f });
+        content->addChild(bg, -1);
+
+        // Rows, top to bottom: active effects, then every choice (newest first).
+        std::vector<CCNode*> rows;
+        auto header = [&](char const* text) {
+            auto l = CCLabelBMFont::create(text, "goldFont.fnt");
+            l->setScale(0.6f);
+            l->setAnchorPoint({ 0.f, 0.5f });
+            auto row = CCNode::create();
+            row->setContentSize({ listW, 22.f });
+            l->setPosition({ 8.f, 11.f });
+            row->addChild(l);
+            rows.push_back(row);
+        };
+        auto line = [&](std::string const& text, ccColor3B color, float scale = 0.42f) {
+            auto row = CCNode::create();
+            row->setContentSize({ listW, 16.f });
+            auto l = fitted(text.c_str(), "bigFont.fnt", listW - 24.f, scale);
+            l->setAnchorPoint({ 0.f, 0.5f });
+            l->setColor(color);
+            l->setPosition({ 16.f, 8.f });
+            row->addChild(l);
+            rows.push_back(row);
+        };
+
+        header("Active");
+        if (r.active.empty()) line("Nothing yet", { 180, 180, 180 });
+        for (auto const& id : r.active) {
+            if (auto opt = findOption(id)) line(fmt::format("{}  ({})", opt->name, kindName(opt->kind)), kindColor(opt->kind));
+        }
+
+        header("Choices");
+        if (r.log.empty()) line("No choices yet", { 180, 180, 180 });
+        for (auto it = r.log.rbegin(); it != r.log.rend(); ++it) {
+            auto a = findOption(it->optionA), b = findOption(it->optionB);
+            line(it->level, GOLD, 0.45f);
+            auto show = [&](Option const* opt, bool picked) {
+                if (!opt) return;
+                line(fmt::format("{} {}", picked ? ">" : "  ", opt->name), picked ? ccColor3B { 120, 255, 140 } : ccColor3B { 140, 140, 140 }, 0.38f);
+            };
+            show(a, it->picked == 0);
+            show(b, it->picked == 1);
+        }
+
+        float total = 0.f;
+        for (auto row : rows) total += row->getContentSize().height;
+        total = std::max(total, listH);
+        scroll->m_contentLayer->setContentSize({ listW, total });
+        float y = total;
+        for (auto row : rows) {
+            y -= row->getContentSize().height;
+            row->setPosition({ 0.f, y });
+            scroll->m_contentLayer->addChild(row);
+        }
+        scroll->scrollToTop();
+
+        auto menu = CCMenu::create();
+        menu->setPosition({ 0.f, 0.f });
+        menu->setContentSize({ W, H });
+        content->addChild(menu);
+        auto resetSpr = ButtonSprite::create("Reset Run", "goldFont.fnt", "GJ_button_06.png", 0.7f);
+        resetSpr->setScale(0.65f);
+        auto resetBtn = CCMenuItemSpriteExtra::create(resetSpr, this, menu_selector(RunLogPopup::onReset));
+        resetBtn->setPosition({ W / 2.f, 22.f });
+        menu->addChild(resetBtn);
+    }
+
+    void onReset(CCObject*) {
+        Ref<RunLogPopup> self = this;
+        createQuickPopup("Reset Run", "Clear every active effect and the whole log?", "Cancel", "Reset",
+            [self](auto, bool yes) {
+                if (!yes) return;
+                resetRun();
+                self->build();
+            });
+    }
+
+public:
+    static RunLogPopup* create() {
+        auto ret = new RunLogPopup();
+        if (ret->init()) {
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+};
+
+} // namespace
+
+void showChoice(std::string levelName, std::function<void()> onDone) {
+    auto pair = drawPair();
+    if (pair.empty()) {
+        if (onDone) onDone();
+        return;
+    }
+    ChoicePopup::create(std::move(levelName), std::move(pair), std::move(onDone))->show();
+}
+
+void showRunLog() {
+    RunLogPopup::create()->show();
+}
+
+} // namespace wyr
