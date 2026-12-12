@@ -180,10 +180,13 @@ protected:
             auto card = CCNode::create();
             card->setContentSize({ CARD_W, CARD_H });
 
-            // Thick white outline, then the coloured card inside it.
+            // GD popup style frame: thin white rim, thin black line, then the card.
             card->addChild(panel({ 255, 255, 255 }, { CARD_W, CARD_H }));
-            auto face = panel(i == 0 ? RED : BLUE, { CARD_W - 10.f, CARD_H - 10.f });
-            face->setPosition({ 5.f, 5.f });
+            auto rim = panel({ 0, 0, 0 }, { CARD_W - 4.f, CARD_H - 4.f });
+            rim->setPosition({ 2.f, 2.f });
+            card->addChild(rim);
+            auto face = panel(i == 0 ? RED : BLUE, { CARD_W - 8.f, CARD_H - 8.f });
+            face->setPosition({ 4.f, 4.f });
             card->addChild(face);
 
             auto shade = i == 0 ? ccColor3B { 120, 22, 22 } : ccColor3B { 22, 50, 130 };

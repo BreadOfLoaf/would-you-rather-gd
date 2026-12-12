@@ -316,18 +316,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
             auto hud = CCNode::create();
             hud->setPosition({ win.width - 44.f, win.height - 62.f });
             m_uiLayer->addChild(hud, 100);
-            if (auto bg = NineSlice::create("square02b_001.png", { 0, 0, 80, 80 })) {
-                bg->setContentSize({ 66.f, 86.f });
-                bg->setColor({ 0, 0, 0 });
-                bg->setOpacity(140);
-                bg->setPosition({ 0.f, 0.f });
-                bg->setAnchorPoint({ 0.5f, 0.5f });
-                hud->addChild(bg, -1);
-            }
-            auto title = CCLabelBMFont::create("NEXT", "goldFont.fnt");
-            title->setScale(0.5f);
-            title->setPosition({ 0.f, 31.f });
-            hud->addChild(title);
             auto icon = SimplePlayer::create(1);
             icon->setScale(0.95f);
             icon->setPosition({ 0.f, 3.f });
