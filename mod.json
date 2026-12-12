@@ -17,6 +17,12 @@
 			"name": "Freestyle (Safe Mode)",
 			"description": "Play with the Would You Rather effects on any level <cy>without saving anything</c>: no progress, completions, coins or stars. Turn off for a real run, where completions count.",
 			"default": false
+		},
+		"show-object-ids": {
+			"type": "bool",
+			"name": "Show object IDs in editor",
+			"description": "When you select an object in the editor, show its object ID. Just a helper for picking objects.",
+			"default": false
 		}
 	},
 	"resources": {

@@ -19,7 +19,7 @@ std::vector<Option> const& allOptions() {
         { "lying-progress", "Lying Progress Bar", "The percentage lies to you. A lot.", Kind::Curse },
         { "meteors", "Meteor Shower", "Meteors rain down on the level. Watch for their shadows.", Kind::Curse },
         { "snacks", "Snack Run", "Snacks float ahead of you. Miss 3 in one attempt and you starve.", Kind::Curse },
-        { "chaser", "The Monster", "Something is following you. It gets closer the longer you live.", Kind::Curse },
+        { "chaser", "The Monster", "Every time you die, a monster shows up and eats you.", Kind::Chaos },
 
         // ------------------------------------------------- blessings --
         { "shield", "Shield", "Survive one hit. Recharges 30 seconds after use.", Kind::Blessing },
@@ -31,7 +31,6 @@ std::vector<Option> const& allOptions() {
 
         // ----------------------------------------------------- chaos --
         { "random-icon", "Random Icon", "A random icon every death (your real icon is safe).", Kind::Chaos },
-        { "hitboxes", "Hitboxes On", "See every hitbox, all the time.", Kind::Chaos },
         { "rgb", "RGB Mode", "Your icon cycles through the rainbow.", Kind::Chaos },
         { "crowd", "Crowd Cheers", "A crowd cheers every time you beat a level.", Kind::Chaos },
         { "shadow-clone", "Shadow Clone", "A ghost of your last attempt plays alongside you.", Kind::Chaos },

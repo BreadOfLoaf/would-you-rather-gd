@@ -1,6 +1,7 @@
 #include "WYR.hpp"
 
 #include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
@@ -413,14 +414,12 @@ struct Snack {
 };
 
 // GD's pixel item food collectibles, from the end of the collectibles tab:
-// cheese 4531, apple 4532, carrot 4533, meat 4534. Main colour + detail
+// meat 4534 (cheese, apple and carrot still to look up). Main colour + detail
 // colour (leaves, bone, ...).
 struct SnackItem { int key; ccColor3B main; ccColor3B detail; };
 SnackItem const SNACK_ITEMS[] = {
-    { 4531, { 255, 205, 60 }, { 255, 240, 150 } },  // cheese
-    { 4532, { 230, 40, 50 }, { 90, 200, 70 } },     // apple
-    { 4533, { 255, 140, 30 }, { 90, 200, 70 } },    // carrot
     { 4534, { 190, 80, 60 }, { 245, 235, 220 } },   // meat
+    // cheese / apple / carrot: IDs to confirm with the "Show object IDs" setting
 };
 
 CCNode* makeSnack() {
@@ -624,6 +623,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         CCNode* chaser = nullptr;
         CCNode* chaserJaw = nullptr;
         float chaserW = 160.f;
+        GameObject* chaserObj = nullptr;
     };
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
@@ -773,7 +773,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
 
         if (isActive("spikey-friend") && !fields->buddy && fields->persist) {
-            if (auto friendly = gdMonster(2012, 26.f)) {
+            if (auto friendly = gdMonster(2012, 0.f)) {
                 friendly->setPosition(posIn(fields->persist, m_player1) + CCPoint { -30.f, 40.f });
                 fields->persist->addChild(friendly, 2);
                 fields->buddy = friendly;
@@ -805,6 +805,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (isActive("chaser") && !fields->chaser && fields->persist) {
             if (auto monster = gdMonster(918, 0.f)) {
                 fields->chaser = monster;
+                fields->chaserObj = typeinfo_cast<GameObject*>(monster->getChildren()->objectAtIndex(0));
                 fields->chaserW = std::max(40.f, monster->getContentSize().width);
             }
             else {
@@ -837,6 +838,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->randTimer = 0.f;
         fields->shield.reset();
         fields->invulnerable = 0.f;
+        fields->shieldPulse = 0.f; // pulse once when the attempt starts
         if (isActive("randomizer")) this->pickNextMode();
         g_dj.pending = nullptr;
         g_dj.groundPress = nullptr;
@@ -874,6 +876,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->chaser->setScaleY(fields->chaserJaw ? 0.6f : 1.f);
             fields->chaser->setRotation(0.f);
             if (fields->persist) fields->chaser->setPosition(posIn(fields->persist, m_player1) - CCPoint { 400.f, 0.f });
+            fields->chaser->setVisible(false); // only shows up when you die
         }
 
         if (isActive("random-icon")) {
@@ -908,13 +911,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         auto fields = m_fields.self();
         if (!fields->begun) return;
 
-        if (isActive("hitboxes")) {
-            // GD only draws hitboxes itself in practice mode, so draw them here.
-            m_isDebugDrawEnabled = true;
-            GJBaseGameLayer::updateDebugDraw();
-            if (m_debugDrawNode) m_debugDrawNode->setVisible(true);
-        }
-
         if (isActive("rgb")) {
             // Gamer RGB: only your secondary colour cycles, smoothly; your
             // main colour stays as it is.
@@ -922,6 +918,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
             for (auto p : { m_player1, m_player2 }) {
                 if (!p) continue;
                 p->setSecondColor(hsv(fields->hue));
+                if (p->m_hasGlow) {
+                    p->m_hasCustomGlowColor = true;
+                    p->m_glowColor = hsv(fields->hue);
+                    p->updateGlowColor();
+                }
             }
         }
 
@@ -939,14 +940,15 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         if (!m_player1 || m_player1->m_isDead || m_hasCompletedLevel) return;
 
+        bool shieldWasReady = fields->shield.ready();
         fields->shield.tick(dt);
-        if (isActive("shield") && fields->shield.ready()) {
-            fields->shieldPulse -= dt;
-            if (fields->shieldPulse <= 0.f && m_player1->getParent()) {
-                fields->shieldPulse = 0.9f;
-                if (auto w = wave(m_player1->getParent(), m_player1->getPosition(), { 120, 255, 255 }, 16.f, 26.f, 0.9f, true, 3)) {
-                    w->followObject(m_player1, false);
-                }
+        // One pulse when the shield is up: at the start of the attempt and
+        // when it finishes recharging.
+        bool pulse = isActive("shield") && fields->shield.ready() && (!shieldWasReady || fields->shieldPulse == 0.f);
+        if (pulse && m_player1->getParent()) {
+            fields->shieldPulse = 1.f;
+            if (auto w = wave(m_player1->getParent(), m_player1->getPosition(), { 120, 255, 255 }, 16.f, 30.f, 0.8f, true, 3)) {
+                w->followObject(m_player1, false);
             }
         }
         fields->jump.tick(dt);
@@ -1033,19 +1035,27 @@ class $modify(WYRPlayLayer, PlayLayer) {
     void onDeath(PlayerObject* player) {
         auto fields = m_fields.self();
         if (fields->chaser && fields->persist) {
-            // Lunge onto you so the jaws close right over the icon, then chomp.
+            // Fades in just behind you, opens wide, lunges, and bites down
+            // using GD's own monster animations.
             auto chaser = fields->chaser;
-            float sx = chaser->getScaleX(), sy = chaser->getScaleY();
-            auto bite = posIn(fields->persist, player) - CCPoint { fields->chaserW * sx * 0.25f, 0.f };
+            float sx = chaser->getScaleX();
+            auto at = posIn(fields->persist, player);
+            auto bite = at - CCPoint { fields->chaserW * sx * 0.25f, 0.f };
             chaser->stopAllActions();
             chaser->setRotation(0.f);
+            chaser->setPosition(bite - CCPoint { 70.f, 0.f });
+            chaser->setVisible(true);
+            auto obj = fields->chaserObj;
+            auto animated = obj ? typeinfo_cast<AnimatedGameObject*>(obj) : nullptr;
+            if (obj) {
+                obj->setOpacity(0);
+                obj->runAction(CCFadeIn::create(0.2f));
+            }
+            if (animated) animated->playAnimation(1); // attack: mouth open
             chaser->runAction(CCSequence::create(
-                CCEaseIn::create(CCMoveTo::create(0.22f, bite), 2.2f),
-                CCRepeat::create(CCSequence::create(
-                    CCScaleTo::create(0.07f, sx * 1.08f, sy * 0.82f),
-                    CCScaleTo::create(0.07f, sx, sy),
-                    nullptr
-                ), 3),
+                CCDelayTime::create(0.2f),
+                CCEaseIn::create(CCMoveTo::create(0.18f, bite), 2.2f),
+                CallFuncExt::create([animated] { if (animated) animated->playAnimation(0); }), // bite
                 nullptr
             ));
             if (fields->chaserJaw) fields->chaserJaw->runAction(CCSequence::create(CCMoveTo::create(0.1f, { 0.f, -40.f }), CCMoveTo::create(0.1f, { 0.f, -14.f }), nullptr));
@@ -1207,12 +1217,14 @@ class $modify(WYRPlayLayer, PlayLayer) {
         auto ghost = fields->ghost;
         auto const& frames = fields->lastAttempt;
         if (!ghost) return;
-        if (frames.empty() || fields->attemptTime > frames.back().t) {
+        float const lead = 0.3f; // the ghost runs slightly ahead of you
+        float showTime = fields->attemptTime + lead;
+        if (frames.empty() || showTime > frames.back().t) {
             ghost->setVisible(false);
             return;
         }
         auto& i = fields->ghostIndex;
-        while (i + 1 < frames.size() && frames[i + 1].t <= fields->attemptTime) i++;
+        while (i + 1 < frames.size() && frames[i + 1].t <= showTime) i++;
         auto const& f = frames[i];
         if (f.mode != fields->ghostMode) {
             fields->ghostMode = f.mode;
@@ -1364,23 +1376,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
     // ----------------------------------------------------- chaser --
 
     void updateChaser(float dt) {
-        auto fields = m_fields.self();
-        auto chaser = fields->chaser;
-        if (!chaser || !fields->persist || chaser->numberOfRunningActions() > 0) return;
-        // Creeps up behind you over 45 seconds: from off screen to just
-        // behind your icon.
-        float closeness = std::min(1.f, fields->attemptTime / 45.f);
-        float t = fields->attemptTime;
-        float w = fields->chaserW * chaser->getScaleX();
-        float gap = 330.f + (w * 0.5f + 45.f - 330.f) * closeness;
-        float dir = m_player1->m_isGoingLeft ? -1.f : 1.f;
-        auto p = posIn(fields->persist, m_player1);
-        CCPoint target { p.x - dir * (gap + 6.f * std::sin(t * 1.7f)), p.y + 8.f * std::sin(t * 1.1f) };
-        auto pos = chaser->getPosition();
-        float k = std::min(1.f, dt * 5.f);
-        chaser->setPosition({ target.x, pos.y + (target.y - pos.y) * k }); // keeps pace, floats to your height
-        chaser->setRotation(3.f * std::sin(t * 2.3f));
-        if (fields->chaserJaw) fields->chaserJaw->setPositionY(-14.f - 8.f * (0.5f + 0.5f * std::sin(t * 6.f)));
+        // The Monster only appears when you die (see onDeath).
     }
 
     // ----------------------------------------------- bouncy death --
@@ -1549,11 +1545,6 @@ class $modify(WYRBaseGameLayer, GJBaseGameLayer) {
         if (settings && isActive("start-wave") && typeinfo_cast<PlayLayer*>(this)) settings->m_startMode = 4;
         GJBaseGameLayer::setupLevelStart(settings);
     }
-
-    void updateDebugDraw() {
-        if (isActive("hitboxes") && typeinfo_cast<PlayLayer*>(this)) m_isDebugDrawEnabled = true;
-        GJBaseGameLayer::updateDebugDraw();
-    }
 };
 
 // ------------------------------------------------------- random icon --
@@ -1598,5 +1589,18 @@ class $modify(WYRPauseLayer, PauseLayer) {
 
     void onRunLog(CCObject*) {
         showRunLog();
+    }
+};
+
+// ------------------------------------------------------ editor helper --
+
+// With the "Show object IDs" setting on, selecting an object in the editor
+// shows its ID, handy for picking objects for new options.
+class $modify(WYREditorUI, EditorUI) {
+    void selectObject(GameObject* object, bool ignoreFilter) {
+        EditorUI::selectObject(object, ignoreFilter);
+        if (object && Mod::get()->getSettingValue<bool>("show-object-ids")) {
+            Notification::create(fmt::format("Object ID: {}", object->m_objectID), NotificationIcon::Info, 1.5f)->show();
+        }
     }
 };
