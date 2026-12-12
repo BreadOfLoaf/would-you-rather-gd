@@ -318,11 +318,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
             m_uiLayer->addChild(hud, 100);
             auto icon = SimplePlayer::create(1);
             icon->setScale(0.95f);
-            icon->setPosition({ 0.f, 3.f });
+            icon->setPosition({ 14.f, 0.f });
             hud->addChild(icon);
             auto label = CCLabelBMFont::create("10", "bigFont.fnt");
             label->setScale(0.5f);
-            label->setPosition({ 0.f, -28.f });
+            label->setPosition({ -26.f, 0.f });
             hud->addChild(label);
             fields->randHud = hud;
             fields->randLabel = label;
@@ -366,12 +366,17 @@ class $modify(WYRPlayLayer, PlayLayer) {
             rollIcons();
             for (auto p : { m_player1, m_player2 }) {
                 if (!p) continue;
+                // Ball, wave and swing draw on the same sprite as the cube, so
+                // only redraw the current mode (GD redraws on every portal).
                 p->updatePlayerFrame(g_icons.cube);
-                p->updatePlayerShipFrame(g_icons.ship);
-                p->updatePlayerRollFrame(g_icons.ball);
-                p->updatePlayerBirdFrame(g_icons.ufo);
-                p->updatePlayerDartFrame(g_icons.wave);
-                p->updatePlayerSwingFrame(g_icons.swing);
+                switch (currentMode(p)) {
+                    case Ship: p->updatePlayerShipFrame(g_icons.ship); break;
+                    case Ball: p->updatePlayerRollFrame(g_icons.ball); break;
+                    case Ufo: p->updatePlayerBirdFrame(g_icons.ufo); break;
+                    case Wave: p->updatePlayerDartFrame(g_icons.wave); break;
+                    case Swing: p->updatePlayerSwingFrame(g_icons.swing); break;
+                    default: break;
+                }
                 p->setColor(g_icons.color1);
                 p->setSecondColor(g_icons.color2);
             }

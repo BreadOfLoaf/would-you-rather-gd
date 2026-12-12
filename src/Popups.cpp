@@ -147,8 +147,15 @@ protected:
         auto orBadge = CCNode::create();
         orBadge->setPosition({ W / 2.f, CARD_Y });
         m_mainLayer->addChild(orBadge, 4);
-        auto orBg = panel({ 40, 24, 12 }, { 46.f, 46.f });
-        orBg->setPosition({ -23.f, -23.f });
+        // Same frame as the cards: white rim, black line, then the fill.
+        auto orRim = panel({ 255, 255, 255 }, { 46.f, 46.f });
+        orRim->setPosition({ -23.f, -23.f });
+        orBadge->addChild(orRim);
+        auto orLine = panel({ 0, 0, 0 }, { 42.f, 42.f });
+        orLine->setPosition({ -21.f, -21.f });
+        orBadge->addChild(orLine);
+        auto orBg = panel({ 40, 24, 12 }, { 38.f, 38.f });
+        orBg->setPosition({ -19.f, -19.f });
         orBadge->addChild(orBg);
         auto orLabel = CCLabelBMFont::create("OR", "bigFont.fnt");
         orLabel->setScale(0.6f);
