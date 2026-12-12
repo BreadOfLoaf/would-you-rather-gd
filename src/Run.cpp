@@ -33,7 +33,7 @@ std::vector<Option> const& allOptions() {
         { "double-jump", "Double Jump", "Jump in mid-air as a cube. Recharges 30 seconds after use.", Kind::Blessing },
 
         // ----------------------------------------------------- chaos --
-        { "random-orbs", "Random Orbs", "Orbs pop up in front of you. Tap them like real ones.", Kind::Chaos },
+        { "random-orbs", "Random Orbs", "Real orbs pop up in front of you. Use them or don't.", Kind::Chaos },
         { "random-icon", "Random Icon", "A random icon every death (your real icon is safe).", Kind::Chaos },
         { "rgb", "RGB Mode", "Your icon cycles through the rainbow.", Kind::Chaos },
         { "crowd", "Crowd Cheers", "A crowd cheers every time you beat a level.", Kind::Chaos },
