@@ -147,23 +147,15 @@ protected:
         auto orBadge = CCNode::create();
         orBadge->setPosition({ W / 2.f, CARD_Y });
         m_mainLayer->addChild(orBadge, 4);
-        // Same frame as the cards: white rim, black line, then the fill.
-        auto orRim = panel({ 255, 255, 255 }, { 46.f, 46.f });
-        orRim->setPosition({ -23.f, -23.f });
-        orBadge->addChild(orRim);
-        auto orLine = panel({ 0, 0, 0 }, { 42.f, 42.f });
-        orLine->setPosition({ -21.f, -21.f });
-        orBadge->addChild(orLine);
-        auto orBg = panel({ 40, 24, 12 }, { 38.f, 38.f });
-        orBg->setPosition({ -19.f, -19.f });
+        auto orBg = panel({ 40, 24, 12 }, { 30.f, 30.f });
+        orBg->setPosition({ -15.f, -15.f });
         orBadge->addChild(orBg);
         auto orLabel = CCLabelBMFont::create("OR", "bigFont.fnt");
-        orLabel->setScale(0.6f);
+        orLabel->setScale(0.42f);
         orBadge->addChild(orLabel);
-        orBadge->setScale(0.7f);
         orBadge->setID("or-badge");
         orBadge->runAction(CCRepeatForever::create(CCSequence::create(
-            CCScaleTo::create(0.45f, 1.1f), CCScaleTo::create(0.45f, 1.f), nullptr)));
+            CCEaseSineInOut::create(CCScaleTo::create(0.6f, 1.06f)), CCEaseSineInOut::create(CCScaleTo::create(0.6f, 1.f)), nullptr)));
 
         if (run().rerolls > 0) {
             auto spr = ButtonSprite::create(fmt::format("Reroll ({})", run().rerolls).c_str(), "goldFont.fnt", "GJ_button_04.png", 0.7f);
@@ -175,7 +167,20 @@ protected:
         }
 
         playSound("playSound_01.ogg");
+        this->scheduleUpdate();
         return true;
+    }
+
+    // Gentle idle bob, out of phase between the two cards. A continuous sine
+    // so it never hitches at a loop point.
+    float m_time = 0.f;
+    void update(float dt) override {
+        Popup::update(dt);
+        if (m_picked) return;
+        m_time += dt;
+        for (size_t i = 0; i < m_cards.size(); i++) {
+            m_cards[i]->setPositionY(CARD_Y + 3.f * std::sin(m_time * 2.6f + i * 3.14159f));
+        }
     }
 
     void buildCards(float delay) {
@@ -238,13 +243,6 @@ protected:
                     CCEaseBackOut::create(CCRotateTo::create(0.3f, i == 0 ? -2.f : 2.f)),
                     nullptr
                 ),
-                // gentle idle bob, out of phase between the two cards
-                CCDelayTime::create(i * 0.6f),
-                CCRepeat::create(CCSequence::create(
-                    CCEaseSineInOut::create(CCMoveBy::create(0.6f, { 0.f, 3.f })),
-                    CCEaseSineInOut::create(CCMoveBy::create(0.6f, { 0.f, -3.f })),
-                    nullptr
-                ), 100000),
                 nullptr
             ));
         }
@@ -290,7 +288,8 @@ protected:
                     CCMoveBy::create(0.3f, { 0.f, -30.f }),
                     nullptr
                 ));
-                auto dim = CCLayerColor::create({ 0, 0, 0, 0 }, CARD_W, CARD_H);
+                auto dim = panel({ 0, 0, 0 }, { CARD_W, CARD_H });
+                if (auto rgba = typeinfo_cast<CCRGBAProtocol*>(dim)) rgba->setOpacity(0);
                 static_cast<CCMenuItemSpriteExtra*>(card)->getNormalImage()->addChild(dim, 50);
                 dim->runAction(CCFadeTo::create(0.3f, 170));
             }

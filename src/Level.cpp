@@ -400,11 +400,12 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
 
         if (isActive("rgb")) {
-            fields->hue += dt * 0.5f;
+            // Gamer RGB: only your main colour cycles, smoothly; the rest of
+            // the icon stays as it is.
+            fields->hue = std::fmod(fields->hue + dt * 0.25f, 1.f);
             for (auto p : { m_player1, m_player2 }) {
                 if (!p) continue;
                 p->setColor(hsv(fields->hue));
-                p->setSecondColor(hsv(fields->hue + 0.5f));
             }
         }
 
