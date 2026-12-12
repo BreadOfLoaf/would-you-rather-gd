@@ -154,6 +154,7 @@ protected:
         orLabel->setScale(0.6f);
         orBadge->addChild(orLabel);
         orBadge->setScale(0.7f);
+        orBadge->setID("or-badge");
         orBadge->runAction(CCRepeatForever::create(CCSequence::create(
             CCScaleTo::create(0.45f, 1.1f), CCScaleTo::create(0.45f, 1.f), nullptr)));
 
@@ -179,17 +180,21 @@ protected:
             auto card = CCNode::create();
             card->setContentSize({ CARD_W, CARD_H });
 
-            card->addChild(panel(i == 0 ? RED : BLUE, { CARD_W, CARD_H }));
+            // Thick white outline, then the coloured card inside it.
+            card->addChild(panel({ 255, 255, 255 }, { CARD_W, CARD_H }));
+            auto face = panel(i == 0 ? RED : BLUE, { CARD_W - 10.f, CARD_H - 10.f });
+            face->setPosition({ 5.f, 5.f });
+            card->addChild(face);
 
             auto shade = i == 0 ? ccColor3B { 120, 22, 22 } : ccColor3B { 22, 50, 130 };
 
             // Letter badge in the corner.
             auto badge = panel(shade, { 30.f, 30.f });
-            badge->setPosition({ 8.f, CARD_H - 38.f });
+            badge->setPosition({ 12.f, CARD_H - 42.f });
             card->addChild(badge);
             auto letter = CCLabelBMFont::create(i == 0 ? "A" : "B", "bigFont.fnt");
             letter->setScale(0.55f);
-            letter->setPosition({ 23.f, CARD_H - 23.f });
+            letter->setPosition({ 27.f, CARD_H - 27.f });
             card->addChild(letter);
 
             // Name: big Pusab, up to a few lines.
@@ -198,16 +203,16 @@ protected:
             card->addChild(name);
 
             // Description: smaller Pusab on a darker inset.
-            auto inset = panel(shade, { CARD_W - 16.f, CARD_H - 70.f });
-            inset->setPosition({ 8.f, 8.f });
+            auto inset = panel(shade, { CARD_W - 24.f, CARD_H - 74.f });
+            inset->setPosition({ 12.f, 12.f });
             card->addChild(inset);
-            auto desc = boxed(opt->description, "bigFont.fnt", { CARD_W - 32.f, CARD_H - 86.f }, 0.42f);
-            desc->setPosition({ CARD_W / 2.f, 8.f + (CARD_H - 70.f) / 2.f });
+            auto desc = boxed(opt->description, "bigFont.fnt", { CARD_W - 38.f, CARD_H - 90.f }, 0.42f);
+            desc->setPosition({ CARD_W / 2.f, 12.f + (CARD_H - 74.f) / 2.f });
             card->addChild(desc);
 
             auto btn = CCMenuItemSpriteExtra::create(card, this, menu_selector(ChoicePopup::onPick));
             btn->setTag(i);
-            btn->setSizeMult(1.06f);
+            btn->setSizeMult(1.03f);
             float x = i == 0 ? W / 2.f - CARD_W / 2.f - 18.f : W / 2.f + CARD_W / 2.f + 18.f;
             btn->setPosition({ x, CARD_Y });
             m_menu->addChild(btn);
@@ -251,6 +256,10 @@ protected:
         if (m_picked) return;
         m_picked = true;
         int picked = sender->getTag();
+        if (auto badge = m_mainLayer->getChildByID("or-badge")) {
+            badge->stopAllActions();
+            badge->runAction(CCEaseIn::create(CCScaleTo::create(0.15f, 0.f), 2.f));
+        }
         playSound("highscoreGet02.ogg");
 
         for (int i = 0; i < 2; i++) {

@@ -5,6 +5,7 @@
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 
+#include <Geode/ui/NineSlice.hpp>
 #include <random>
 
 using namespace geode::prelude;
@@ -311,17 +312,30 @@ class $modify(WYRPlayLayer, PlayLayer) {
         auto win = CCDirector::get()->getWinSize();
 
         if (isActive("randomizer") && !fields->randHud) {
+            // Grouped panel: NEXT / big icon preview / countdown.
             auto hud = CCNode::create();
-            hud->setPosition({ win.width - 70.f, win.height - 52.f });
+            hud->setPosition({ win.width - 44.f, win.height - 62.f });
             m_uiLayer->addChild(hud, 100);
+            if (auto bg = NineSlice::create("square02b_001.png", { 0, 0, 80, 80 })) {
+                bg->setContentSize({ 66.f, 86.f });
+                bg->setColor({ 0, 0, 0 });
+                bg->setOpacity(140);
+                bg->setPosition({ 0.f, 0.f });
+                bg->setAnchorPoint({ 0.5f, 0.5f });
+                hud->addChild(bg, -1);
+            }
+            auto title = CCLabelBMFont::create("NEXT", "goldFont.fnt");
+            title->setScale(0.5f);
+            title->setPosition({ 0.f, 31.f });
+            hud->addChild(title);
+            auto icon = SimplePlayer::create(1);
+            icon->setScale(0.95f);
+            icon->setPosition({ 0.f, 3.f });
+            hud->addChild(icon);
             auto label = CCLabelBMFont::create("10", "bigFont.fnt");
             label->setScale(0.5f);
-            label->setPosition({ -16.f, 0.f });
+            label->setPosition({ 0.f, -28.f });
             hud->addChild(label);
-            auto icon = SimplePlayer::create(1);
-            icon->setScale(0.6f);
-            icon->setPosition({ 16.f, 0.f });
-            hud->addChild(icon);
             fields->randHud = hud;
             fields->randLabel = label;
             fields->randIcon = icon;
@@ -421,10 +435,22 @@ class $modify(WYRPlayLayer, PlayLayer) {
                 fields->randTimer = 0.f;
                 switchMode(this, m_player1, fields->nextMode);
                 this->pickNextMode();
+                if (fields->randHud) {
+                    fields->randHud->stopActionByTag(77);
+                    fields->randHud->setScale(1.f);
+                    auto pop = CCSequence::create(CCScaleTo::create(0.08f, 1.2f), CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)), nullptr);
+                    pop->setTag(77);
+                    fields->randHud->runAction(pop);
+                }
             }
             if (fields->randLabel) {
                 int left = static_cast<int>(std::ceil(RANDOMIZE_EVERY - fields->randTimer));
                 fields->randLabel->setString(fmt::format("{}", left).c_str());
+                // last 3 seconds: red and pulsing
+                bool urgent = left <= 3;
+                fields->randLabel->setColor(urgent ? ccColor3B { 255, 80, 80 } : ccColor3B { 255, 255, 255 });
+                float frac = (RANDOMIZE_EVERY - fields->randTimer) - (left - 1); // 1 -> 0 within each second
+                fields->randLabel->setScale(urgent ? 0.5f + 0.18f * frac * frac : 0.5f);
             }
         }
     }
