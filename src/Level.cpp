@@ -476,7 +476,7 @@ SnackItem const SNACK_ITEMS[] = {
     { 4529, { 255, 205, 40 }, { 230, 160, 20 } },   // cheese
     { 4530, { 225, 40, 40 }, { 70, 180, 60 } },     // apple
     { 4531, { 255, 130, 30 }, { 70, 180, 60 } },    // carrot
-    { 4534, { 190, 80, 60 }, { 245, 235, 220 } },   // meat
+    // meat: 4534 turned out to be the wrong object, ID to confirm
 };
 
 CCNode* makeSnack() {
@@ -1542,7 +1542,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         fields->snackTimer -= dt;
         if (fields->snackTimer <= 0.f) {
-            fields->snackTimer = randf(2.6f, 3.6f);
+            fields->snackTimer = randf(6.f, 9.f); // rarer, so fewer chances to miss
             auto node = makeSnack();
             CCPoint pos { p.x + dir * 260.f, p.y + randf(-10.f, 10.f) };
             node->setPosition(pos);
@@ -1699,8 +1699,24 @@ class $modify(WYRPlayLayer, PlayLayer) {
         title->setScale(std::min(0.6f, (size.width - 40.f) / std::max(1.f, title->getContentSize().width)));
         title->setPosition({ size.width / 2.f, size.height - 20.f });
         ad->addChild(title);
-        auto body = CCLabelBMFont::create(text.body, "chatFont.fnt", (size.width - 24.f) / 0.75f, kCCTextAlignmentCenter);
-        body->setScale(0.75f);
+        // Word-wrap the message ourselves so it always stays inside the box.
+        float const maxW = size.width - 30.f, scale = 0.7f;
+        std::string wrapped, line;
+        for (auto word : utils::string::split(std::string(text.body), " ")) {
+            std::string test = line.empty() ? std::string(word) : line + " " + std::string(word);
+            auto probe = CCLabelBMFont::create(test.c_str(), "chatFont.fnt");
+            if (!line.empty() && probe->getContentSize().width * scale > maxW) {
+                wrapped += line + "\n";
+                line = std::string(word);
+            }
+            else line = test;
+        }
+        wrapped += line;
+        auto body = CCLabelBMFont::create(wrapped.c_str(), "chatFont.fnt");
+        body->setAlignment(kCCTextAlignmentCenter);
+        float fit = std::min(scale, maxW / std::max(1.f, body->getContentSize().width));
+        fit = std::min(fit, 54.f / std::max(1.f, body->getContentSize().height));
+        body->setScale(fit);
         body->setPosition({ size.width / 2.f, size.height / 2.f + 2.f });
         ad->addChild(body);
         auto count = CCLabelBMFont::create("Press JUMP 3x to close", "bigFont.fnt");
