@@ -1257,10 +1257,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
             auto chaser = fields->chaser;
             float sx = chaser->getScaleX();
             auto at = posIn(fields->persist, player);
-            auto bite = at - CCPoint { fields->chaserW * sx * 0.25f, 0.f };
+            // GD's monster faces left, so it comes in from the right, mouth first.
+            auto bite = at + CCPoint { fields->chaserW * sx * 0.25f, 0.f };
             chaser->stopAllActions();
             chaser->setRotation(0.f);
-            chaser->setPosition(bite - CCPoint { 70.f, 0.f });
+            chaser->setPosition(bite + CCPoint { 70.f, 0.f });
             chaser->setVisible(true);
             auto obj = fields->chaserObj;
             auto animated = obj ? typeinfo_cast<AnimatedGameObject*>(obj) : nullptr;
