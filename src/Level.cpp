@@ -685,18 +685,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         float musicVolume = 1.f;
         float windFade = -1.f;            // music fade-in after the cinematic
 
-        // Mirror mode
-        bool mirrorPending = false;
-
-        // Tunnel vision / fog / blackouts (screen overlays)
-        CCNode* tunnel = nullptr;
-        std::vector<CCDrawNode*> tunnelHoles;
-        CCNode* fog = nullptr;
-        CCNode* fogSolid = nullptr;
-        CCLayerColor* blackout = nullptr;
-        float blackTimer = 15.f;
-        float blackWarn = -1.f;
-
         // Earthquake
         float quakeTimer = 30.f;
         float quakeWarn = -1.f; // counting down the rumble before the big one
@@ -873,40 +861,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->buddy = buddy;
         }
 
-        auto win2 = CCDirector::get()->getWinSize();
-        if (isActive("tunnel-vision") && !fields->tunnel) {
-            // Darkness with a soft hole around you: a few rings, each a
-            // dark layer with a circle cut out.
-            auto root = CCNode::create();
-            m_uiLayer->addChild(root, 5);
-            fields->tunnel = root;
-            for (int i = 0; i < 4; i++) {
-                auto hole = CCDrawNode::create();
-                hole->drawDot({ 0.f, 0.f }, 1.f, { 1.f, 1.f, 1.f, 1.f });
-                auto clip = CCClippingNode::create(hole);
-                clip->setInverted(true);
-                clip->addChild(CCLayerColor::create({ 0, 0, 0, static_cast<GLubyte>(i == 3 ? 150 : 45) }, win2.width * 3.f, win2.height * 3.f));
-                static_cast<CCNode*>(clip->getChildren()->objectAtIndex(0))->setPosition({ -win2.width, -win2.height });
-                root->addChild(clip);
-                fields->tunnelHoles.push_back(hole);
-            }
-        }
-        if (isActive("fog") && !fields->fog) {
-            auto fog = CCLayerGradient::create({ 20, 20, 30, 0 }, { 20, 20, 30, 245 }, { 1.f, 0.f });
-            fog->setContentSize({ win2.width * 0.4f, win2.height });
-            fog->setPosition({ win2.width * 0.5f, 0.f });
-            m_uiLayer->addChild(fog, 5);
-            auto solid = CCLayerColor::create({ 20, 20, 30, 245 }, win2.width * 0.15f, win2.height);
-            solid->setPosition({ win2.width * 0.9f, 0.f });
-            m_uiLayer->addChild(solid, 5);
-            fields->fog = fog;
-            fields->fogSolid = solid;
-        }
-        if (isActive("blackouts") && !fields->blackout) {
-            fields->blackout = CCLayerColor::create({ 0, 0, 0, 0 }, win2.width, win2.height);
-            m_uiLayer->addChild(fields->blackout, 6);
-        }
-
         if (isActive("snacks") && !fields->snackLabel) {
             auto label = CCLabelBMFont::create("", "bigFont.fnt");
             label->setScale(0.4f);
@@ -952,10 +906,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         show(fields->laser.name, "laser-eyes");
         show(fields->snackLabel, "snacks");
         show(fields->buddy, "spikey-friend");
-        show(fields->tunnel, "tunnel-vision");
-        show(fields->fog, "fog");
-        show(fields->fogSolid, "fog");
-        show(fields->blackout, "blackouts");
         if (!isActive("shadow-clone") && fields->ghost) fields->ghost->setVisible(false);
         if (!isActive("chaser") && fields->chaser) fields->chaser->setVisible(false);
         if (!isActive("googly-eyes")) {
@@ -1022,13 +972,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->windCpTimer = 0.f;
         fields->windUsed = false;
         fields->quakeTimer = randf(20.f, 35.f);
-        fields->mirrorPending = isActive("mirror");
-        fields->blackTimer = randf(10.f, 18.f);
-        fields->blackWarn = -1.f;
-        if (fields->blackout) {
-            fields->blackout->stopAllActions();
-            fields->blackout->setOpacity(0);
-        }
         fields->quakeWarn = -1.f;
         fields->hops.clear();    // positions were put back in resetLevel
         fields->hopTimer = 2.f;
@@ -1182,12 +1125,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (isActive("chaser")) this->updateChaser(dt);
         if (isActive("random-orbs")) this->updateOrbs(dt);
         if (isActive("earthquake")) this->updateQuake(dt);
-        if (fields->mirrorPending) {
-            fields->mirrorPending = false;
-            this->toggleFlipped(true, true);
-        }
-        if (isActive("tunnel-vision")) this->updateTunnel();
-        if (isActive("blackouts")) this->updateBlackouts(dt);
         if (isActive("random-portals")) this->updatePortals(dt);
         if (isActive("jumping-spikes")) this->updateHops(dt);
 
@@ -1597,45 +1534,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void updateChaser(float dt) {
         // The Monster only appears when you die (see onDeath).
-    }
-
-    // ----------------------------------------------- tunnel vision --
-
-    // The hole follows you and slowly shrinks over the attempt, but never
-    // below a size you can still play with.
-    void updateTunnel() {
-        auto fields = m_fields.self();
-        if (fields->tunnelHoles.empty()) return;
-        auto at = this->screenPos(m_player1);
-        float r = std::max(85.f, 170.f - fields->attemptTime * 1.5f);
-        for (size_t i = 0; i < fields->tunnelHoles.size(); i++) {
-            auto hole = fields->tunnelHoles[i];
-            hole->setPosition(at);
-            hole->setScale(r * (1.f + 0.18f * static_cast<float>(fields->tunnelHoles.size() - 1 - i)));
-        }
-    }
-
-    // --------------------------------------------------- blackouts --
-
-    // Every 10-18 seconds: the screen flickers twice, then goes black for a
-    // moment.
-    void updateBlackouts(float dt) {
-        auto fields = m_fields.self();
-        auto layer = fields->blackout;
-        if (!layer) return;
-        fields->blackTimer -= dt;
-        if (fields->blackTimer > 0.f) return;
-        fields->blackTimer = randf(10.f, 18.f);
-        layer->stopAllActions();
-        layer->runAction(CCSequence::create(
-            CCFadeTo::create(0.05f, 140), CCFadeTo::create(0.15f, 0),
-            CCDelayTime::create(0.25f),
-            CCFadeTo::create(0.05f, 140), CCFadeTo::create(0.15f, 0),
-            CCDelayTime::create(0.35f),
-            CCFadeTo::create(0.04f, 255),
-            CCDelayTime::create(0.4f),
-            CCFadeTo::create(0.2f, 0),
-            nullptr));
     }
 
     // ------------------------------------------------- earthquake --
