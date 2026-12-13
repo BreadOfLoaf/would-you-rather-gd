@@ -5,6 +5,7 @@
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
+#include <Geode/modify/GJGameLevel.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 
 #include <Geode/ui/NineSlice.hpp>
@@ -686,11 +687,10 @@ class $modify(WYRPlayLayer, PlayLayer) {
         g_portals = nullptr;
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
 
-        // Always safe mode: GD treats every level like start-pos testing, so
-        // no progress, completions, coins or stars get saved. Attempts and
-        // stats are kept out too (see resetLevel and the stats hook).
+        // Always safe mode (the same way Click Between Frames does it): no
+        // percentages, new bests, completions or rewards get saved. Attempts
+        // and stats are kept out too (see resetLevel and the stats hook).
         m_fields->savedAttempts = m_level ? m_level->m_attempts.value() : 0;
-        m_isTestMode = true;
         return true;
     }
 
@@ -1796,8 +1796,17 @@ class $modify(WYRPlayLayer, PlayLayer) {
     }
 
     void levelComplete() {
+        // Test mode only for the completion itself, so no stars, orbs,
+        // coins or completion get saved.
+        bool testMode = m_isTestMode;
+        m_isTestMode = true;
         PlayLayer::levelComplete();
+        m_isTestMode = testMode;
         if (m_fields->begun && isActive("crowd")) this->spawnCrowd();
+    }
+
+    void showNewBest(bool newReward, int orbs, int diamonds, bool demonKey, bool noRetry, bool noTitle) {
+        // safe mode: no "new best" popup
     }
 
     void spawnCrowd() {
@@ -1921,6 +1930,12 @@ class $modify(WYRPauseLayer, PauseLayer) {
 };
 
 // ------------------------------------------------------- safe mode --
+
+class $modify(WYRLevel, GJGameLevel) {
+    void savePercentage(int percent, bool isPracticeMode, int clicks, int attempts, bool isChkValid) {
+        // never saves progress
+    }
+};
 
 // The mod never counts anything: no attempts, jumps or other stats while
 // you're in a level.
