@@ -212,12 +212,6 @@ void switchMode(GJBaseGameLayer* layer, PlayerObject* p, int mode) {
 
 constexpr float RANDOMIZE_EVERY = 10.f;
 
-// Holds the level music (Straight Fly is silent).
-void musicPaused(bool paused) {
-    auto engine = FMODAudioEngine::sharedEngine();
-    if (engine && engine->m_backgroundMusicChannel) engine->m_backgroundMusicChannel->setPaused(paused);
-}
-
 // Position of a player in another node's space.
 CCPoint posIn(CCNode* node, PlayerObject* p) {
     auto parent = p ? p->getParent() : nullptr;
@@ -354,14 +348,6 @@ double jumpVelocity(PlayerObject* p) {
     if (g_dj.jumpVel > 0.0) return g_dj.jumpVel;
     return 11.180032 * (p && p->m_vehicleSize < 1.f ? 0.8 : 1.0);
 }
-
-// Straight Fly: a ship tunnel left of the level start (x < 0), played before
-// the level begins. The walls are drawn, the collision is ours.
-constexpr float INTRO_START = -1900.f; // where you're put
-constexpr float INTRO_WALLS = -1600.f; // tunnel from here...
-constexpr float INTRO_END = -220.f;    // ...to here, then open air to x = 0
-constexpr float INTRO_GAP = 75.f;      // tunnel height
-constexpr float INTRO_COL = 30.f;      // one block per column
 
 struct FakeOrb { CCNode* node; CCPoint pos; int type; bool used; };
 struct FakePortal { CCNode* node; CCPoint pos; int mode; bool passed; bool isReturn; };
@@ -686,14 +672,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         // Where the next ability name goes (top left)
         float abilityTop = -1.f;
 
-        // Straight fly
-        CCNode* introRoot = nullptr;
-        std::vector<float> introCenter; // tunnel centre per column
-        bool introCleared = false;      // once per level visit
-        bool introActive = false;       // this attempt starts with it
-        bool introPending = false;      // move the player there next frame
-        bool introSwitched = false;     // back to the level's own gamemode
-
         // Surprise portals
         std::vector<FakePortal> portals;
         float portalTimer = 6.f;
@@ -873,8 +851,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->snackLabel = label;
         }
 
-        if (isActive("straight-fly") && !fields->introRoot && fields->persist) this->buildIntro();
-
         // The Monster lives in the level itself, at GD's normal object size.
         if (isActive("chaser") && !fields->chaser && fields->persist) {
             if (auto monster = gdMonster(918, 0.f)) {
@@ -973,11 +949,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->orbTimer = randf(2.f, 4.f);
         fields->portals.clear();
         fields->portalTimer = randf(5.f, 8.f);
-        fields->introActive = isActive("straight-fly") && !fields->introCleared && !m_isPlatformer
-            && !(m_levelSettings && (m_levelSettings->m_startDual || m_levelSettings->m_platformerMode));
-        fields->introPending = fields->introActive;
-        fields->introSwitched = false;
-        if (fields->introRoot) fields->introRoot->setVisible(fields->introActive);
         fields->hops.clear();    // positions were put back in resetLevel
         fields->hopTimer = 2.f;
 
@@ -1059,8 +1030,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         if (!m_player1 || m_player1->m_isDead || m_hasCompletedLevel) return;
 
-        if (fields->introActive) this->updateIntro();
-
         bool shieldWasReady = fields->shield.ready();
         fields->shield.tick(dt);
         // One pulse when the shield is up: at the start of the attempt and
@@ -1105,7 +1074,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }
         }
 
-        if (isActive("randomizer") && !fields->introActive) {
+        if (isActive("randomizer")) {
             fields->randTimer += dt;
             if (fields->randTimer >= RANDOMIZE_EVERY) {
                 fields->randTimer = 0.f;
@@ -1720,98 +1689,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
         m_fields->hops.clear();
     }
 
-    // ------------------------------------------------ straight fly --
-
-    // A random tunnel, the same for every retry of this level visit.
-    void buildIntro() {
-        auto fields = m_fields.self();
-        auto root = CCNode::create();
-        fields->persist->addChild(root, 0);
-        fields->introRoot = root;
-
-        int cols = static_cast<int>((INTRO_END - INTRO_WALLS) / INTRO_COL);
-        float center = 195.f;
-        fields->introCenter.clear();
-        for (int i = 0; i < cols; i++) {
-            if (i > 2 && i % 3 == 0) center = std::clamp(center + randInt(-1, 1) * 15.f, 165.f, 285.f);
-            fields->introCenter.push_back(center);
-        }
-
-        auto block = [&](CCPoint at) {
-            if (auto obj = GameObject::createWithKey(1)) {
-                obj->setPosition(at);
-                root->addChild(obj);
-            }
-        };
-        for (int i = 0; i < cols; i++) {
-            float x = INTRO_WALLS + i * INTRO_COL + INTRO_COL / 2.f;
-            float c = fields->introCenter[i];
-            float top = c + INTRO_GAP / 2.f, bottom = c - INTRO_GAP / 2.f;
-            for (int k = 0; k < 3; k++) block({ x, top + 15.f + k * 30.f });
-            for (float y = bottom - 15.f; y > 75.f; y -= 30.f) block({ x, y });
-        }
-
-        auto title = CCLabelBMFont::create("Straight Fly!", "bigFont.fnt");
-        title->setScale(0.7f);
-        title->setPosition({ INTRO_START + 160.f, 300.f });
-        root->addChild(title);
-        auto sub = CCLabelBMFont::create("The level starts after this", "goldFont.fnt");
-        sub->setScale(0.5f);
-        sub->setPosition({ INTRO_START + 160.f, 272.f });
-        root->addChild(sub);
-        root->setVisible(false);
-    }
-
-    void updateIntro() {
-        auto fields = m_fields.self();
-        auto p = m_player1;
-
-        if (fields->introPending) {
-            // Move to the start of the tunnel and become a ship.
-            fields->introPending = false;
-            CCPoint at { INTRO_START, p->getPositionY() };
-            p->setPosition(at);
-            p->m_position = at;
-            switchMode(this, p, Ship);
-        }
-
-        float px = p->getPositionX();
-
-        // Silent until the level itself starts.
-        if (px < 0.f) musicPaused(true);
-
-        // Walls (drawn in the persist layer, so check in its space).
-        auto wp = fields->persist ? posIn(fields->persist, p) : p->getPosition();
-        float half = 11.f * std::max(0.5f, p->m_vehicleSize);
-        int cols = static_cast<int>(fields->introCenter.size());
-        int first = static_cast<int>(std::floor((wp.x - half - INTRO_WALLS) / INTRO_COL));
-        int last = static_cast<int>(std::floor((wp.x + half - INTRO_WALLS) / INTRO_COL));
-        for (int i = std::max(0, first); i <= std::min(cols - 1, last); i++) {
-            float c = fields->introCenter[i];
-            if (wp.y + half > c + INTRO_GAP / 2.f || wp.y - half < c - INTRO_GAP / 2.f) {
-                this->meteorHit(p);
-                return;
-            }
-        }
-
-        // Out of the tunnel: back to how the level starts.
-        if (!fields->introSwitched && px > INTRO_END) {
-            fields->introSwitched = true;
-            int mode = m_levelSettings ? std::clamp(m_levelSettings->m_startMode, 0, ModeCount - 1) : Cube;
-            if (isActive("start-wave")) mode = Wave;
-            if (mode != Ship) switchMode(this, p, mode);
-        }
-
-        // The real level begins: music on, tunnel gone for this visit.
-        if (px >= 0.f) {
-            fields->introActive = false;
-            fields->introCleared = true;
-            musicPaused(false);
-            if (fields->introRoot) fields->introRoot->setVisible(false);
-            playSound("highscoreGet02.ogg");
-        }
-    }
-
     // ----------------------------------------------- bouncy death --
 
     void spawnBounce(PlayerObject* player) {
@@ -1963,7 +1840,6 @@ class $modify(WYRPlayLayer, PlayLayer) {
     }
 
     void onQuit() {
-        musicPaused(false);
         setSpeed(false);
         releaseAllIcons();
         g_portals = nullptr;
