@@ -47,13 +47,31 @@ ccColor3B hsv(float h) {
 
 // -------------------------------------------------------------- speed --
 
-void setSpeed(bool fast) {
-    float speed = fast ? 1.1f : 1.f;
+void setSpeedScale(float speed) {
     CCDirector::get()->getScheduler()->setTimeScale(speed);
     if (auto engine = FMODAudioEngine::sharedEngine(); engine && engine->m_backgroundMusicChannel) {
         engine->m_backgroundMusicChannel->setPitch(speed);
     }
 }
+
+void setSpeed(bool fast) {
+    setSpeedScale(fast ? 1.1f : 1.f);
+}
+
+// Jump presses (player 1), counted for Pop-up Ads.
+int g_jumpPresses = 0;
+
+struct FakeAd { char const* title; char const* body; };
+FakeAd const FAKE_ADS[] = {
+    { "HOT SINGLE SPIDERS", "Hot single spiders in your area want to teleport to you!" },
+    { "DOWNLOAD MORE FPS", "Free 360 FPS! 100% real, no virus, trust me." },
+    { "CONGRATULATIONS!", "You are the 1,000,000th cube! Claim your free orb now!" },
+    { "WARNING!", "Your cube has 3 viruses. Jump 3 times to remove them." },
+    { "1 WEIRD TRICK", "Extreme Demon creators HATE this one simple cube!" },
+    { "LIMITED OFFER", "Buy 2 spikes, get 1 free! Offer ends never." },
+    { "ARE YOU STILL THERE?", "Your attempt will continue after this short ad." },
+    { "RATE THIS LEVEL", "Please rate 10 stars. It's for a friend." },
+};
 
 // -------------------------------------------------------- random icon --
 
@@ -685,6 +703,21 @@ class $modify(WYRPlayLayer, PlayLayer) {
         float musicVolume = 1.f;
         float windFade = -1.f;            // music fade-in after the cinematic
 
+        // Speed surges
+        float surgeTimer = 18.f;
+        float surgeWarn = -1.f;
+        float surgeT = -1.f;
+        CCLabelBMFont* surgeLabel = nullptr;
+
+        // Shaky icon
+        bool shaking = false;
+
+        // Pop-up ads
+        CCNode* ad = nullptr;
+        CCLabelBMFont* adCount = nullptr;
+        int adHits = 0;
+        float adTimer = 10.f;
+
         // Earthquake
         float quakeTimer = 30.f;
         float quakeWarn = -1.f; // counting down the rumble before the big one
@@ -906,6 +939,12 @@ class $modify(WYRPlayLayer, PlayLayer) {
         show(fields->laser.name, "laser-eyes");
         show(fields->snackLabel, "snacks");
         show(fields->buddy, "spikey-friend");
+        if (!isActive("shaky-icon") && fields->shaking) {
+            fields->shaking = false;
+            for (auto p : { m_player1, m_player2 }) {
+                if (p && p->m_mainLayer) p->m_mainLayer->setPosition({ 0.f, 0.f });
+            }
+        }
         if (!isActive("shadow-clone") && fields->ghost) fields->ghost->setVisible(false);
         if (!isActive("chaser") && fields->chaser) fields->chaser->setVisible(false);
         if (!isActive("googly-eyes")) {
@@ -972,6 +1011,17 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->windCpTimer = 0.f;
         fields->windUsed = false;
         fields->quakeTimer = randf(20.f, 35.f);
+        fields->surgeTimer = randf(15.f, 25.f);
+        fields->surgeWarn = -1.f;
+        fields->surgeT = -1.f;
+        if (fields->surgeLabel) fields->surgeLabel->setVisible(false);
+        setSpeed(isActive("speed"));
+        if (fields->ad) {
+            fields->ad->removeFromParent();
+            fields->ad = nullptr;
+        }
+        fields->adTimer = randf(8.f, 14.f);
+        g_jumpPresses = 0;
         fields->quakeWarn = -1.f;
         fields->hops.clear();    // positions were put back in resetLevel
         fields->hopTimer = 2.f;
@@ -1060,7 +1110,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }
         }
 
-        if (isActive("speed")) setSpeed(true); // keeps the music pitched up after restarts
+        // Game speed (x1.1 curse, x1.25 surges); reapplied every frame so the
+        // music stays pitched after restarts.
+        if (isActive("speed") || isActive("speed-surges")) {
+            setSpeedScale((isActive("speed") ? 1.1f : 1.f) * (fields->surgeT > 0.f ? 1.25f : 1.f));
+        }
 
         if (fields->invulnerable > 0.f) fields->invulnerable -= dt;
 
@@ -1125,6 +1179,9 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (isActive("chaser")) this->updateChaser(dt);
         if (isActive("random-orbs")) this->updateOrbs(dt);
         if (isActive("earthquake")) this->updateQuake(dt);
+        if (isActive("speed-surges")) this->updateSurges(dt);
+        if (isActive("shaky-icon")) this->updateShake();
+        if (isActive("popup-ads")) this->updateAds(dt);
         if (isActive("random-portals")) this->updatePortals(dt);
         if (isActive("jumping-spikes")) this->updateHops(dt);
 
@@ -1534,6 +1591,139 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void updateChaser(float dt) {
         // The Monster only appears when you die (see onDeath).
+    }
+
+    // ------------------------------------------------ speed surges --
+
+    // Every 15-25 seconds: a warning, then 3 seconds at x1.25.
+    void updateSurges(float dt) {
+        auto fields = m_fields.self();
+        if (!fields->surgeLabel) {
+            auto win = CCDirector::get()->getWinSize();
+            fields->surgeLabel = CCLabelBMFont::create("SPEED SURGE!", "bigFont.fnt");
+            fields->surgeLabel->setPosition({ win.width / 2.f, win.height - 40.f });
+            fields->surgeLabel->setColor({ 255, 140, 40 });
+            fields->surgeLabel->setVisible(false);
+            m_uiLayer->addChild(fields->surgeLabel, 100);
+        }
+        auto label = fields->surgeLabel;
+        if (fields->surgeT > 0.f) {
+            fields->surgeT -= dt;
+            label->setScale(0.55f + 0.05f * std::sin(fields->surgeT * 20.f));
+            if (fields->surgeT <= 0.f) {
+                fields->surgeT = -1.f;
+                fields->surgeTimer = randf(15.f, 25.f);
+                label->setVisible(false);
+            }
+            return;
+        }
+        if (fields->surgeWarn >= 0.f) {
+            fields->surgeWarn -= dt;
+            label->setVisible(std::fmod(fields->surgeWarn, 0.3f) > 0.12f); // flashing
+            if (fields->surgeWarn < 0.f) {
+                fields->surgeT = 3.f;
+                label->setVisible(true);
+                label->setString("x1.25");
+                playSound("counter003.ogg");
+            }
+            return;
+        }
+        fields->surgeTimer -= dt;
+        if (fields->surgeTimer <= 0.f) {
+            fields->surgeWarn = 1.2f;
+            label->setString("SPEED SURGE!");
+            label->setScale(0.55f);
+        }
+    }
+
+    // ------------------------------------------------- shaky icon --
+
+    // Only the drawing shakes, never the hitbox.
+    void updateShake() {
+        m_fields->shaking = true;
+        for (auto p : { m_player1, m_player2 }) {
+            if (p && p->m_mainLayer) p->m_mainLayer->setPosition({ randf(-1.6f, 1.6f), randf(-1.6f, 1.6f) });
+        }
+    }
+
+    // ---------------------------------------------------- pop-up ads --
+
+    // A fake ad pops up every so often. Press jump 3 times to close it
+    // (you still jump, of course).
+    void updateAds(float dt) {
+        auto fields = m_fields.self();
+        int presses = g_jumpPresses;
+        g_jumpPresses = 0;
+        if (auto ad = fields->ad) {
+            if (presses <= 0) return;
+            fields->adHits += presses;
+            ad->stopActionByTag(9);
+            ad->setRotation(0.f);
+            auto wiggle = CCSequence::create(CCRotateTo::create(0.04f, 4.f), CCRotateTo::create(0.04f, -4.f), CCRotateTo::create(0.04f, 0.f), nullptr);
+            wiggle->setTag(9);
+            ad->runAction(wiggle);
+            int left = std::max(0, 3 - fields->adHits);
+            if (fields->adCount) fields->adCount->setString(fmt::format("Press JUMP {}x to close", left).c_str());
+            if (left == 0) {
+                ad->stopAllActions();
+                ad->runAction(CCSequence::create(CCEaseBackIn::create(CCScaleTo::create(0.18f, 0.f)), CCRemoveSelf::create(), nullptr));
+                fields->ad = nullptr;
+                fields->adCount = nullptr;
+                fields->adTimer = randf(10.f, 18.f);
+            }
+            return;
+        }
+        fields->adTimer -= dt;
+        if (fields->adTimer > 0.f) return;
+        this->showAd();
+    }
+
+    void showAd() {
+        auto fields = m_fields.self();
+        auto win = CCDirector::get()->getWinSize();
+        auto const& text = FAKE_ADS[randInt(0, static_cast<int>(std::size(FAKE_ADS)) - 1)];
+        CCSize const size { 210.f, 118.f };
+
+        auto ad = CCNode::create();
+        ad->setContentSize(size);
+        ad->setAnchorPoint({ 0.5f, 0.5f });
+        ad->ignoreAnchorPointForPosition(false);
+        if (auto panel = NineSlice::create("GJ_square01.png", { 0, 0, 80, 80 })) {
+            panel->setContentSize(size);
+            panel->setAnchorPoint({ 0.f, 0.f });
+            ad->addChild(panel);
+        }
+        else {
+            ad->addChild(CCLayerColor::create({ 120, 60, 20, 240 }, size.width, size.height));
+        }
+        auto title = CCLabelBMFont::create(text.title, "goldFont.fnt");
+        title->setScale(std::min(0.6f, (size.width - 40.f) / std::max(1.f, title->getContentSize().width)));
+        title->setPosition({ size.width / 2.f, size.height - 20.f });
+        ad->addChild(title);
+        auto body = CCLabelBMFont::create(text.body, "chatFont.fnt", (size.width - 24.f) / 0.75f, kCCTextAlignmentCenter);
+        body->setScale(0.75f);
+        body->setPosition({ size.width / 2.f, size.height / 2.f + 2.f });
+        ad->addChild(body);
+        auto count = CCLabelBMFont::create("Press JUMP 3x to close", "bigFont.fnt");
+        count->setScale(0.3f);
+        count->setColor({ 255, 220, 120 });
+        count->setPosition({ size.width / 2.f, 14.f });
+        ad->addChild(count);
+        if (auto x = CCSprite::createWithSpriteFrameName("GJ_closeBtn_001.png")) {
+            x->setScale(0.5f);
+            x->setPosition({ 6.f, size.height - 6.f });
+            ad->addChild(x);
+        }
+
+        ad->setPosition({ randf(win.width * 0.3f, win.width * 0.72f), randf(win.height * 0.32f, win.height * 0.7f) });
+        ad->setScale(0.f);
+        m_uiLayer->addChild(ad, 60);
+        ad->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
+        playSound("chest07.ogg");
+        fields->ad = ad;
+        fields->adCount = count;
+        fields->adHits = 0;
+        g_jumpPresses = 0;
     }
 
     // ------------------------------------------------- earthquake --
@@ -2137,6 +2327,7 @@ class $modify(WYRBaseGameLayer, GJBaseGameLayer) {
 
 class $modify(WYRPlayerObject, PlayerObject) {
     bool pushButton(PlayerButton button) {
+        if (button == PlayerButton::Jump && isActive("popup-ads") && PlayLayer::get() && this == PlayLayer::get()->m_player1) g_jumpPresses++;
         bool cube = button == PlayerButton::Jump && isPlayLayerPlayer(this) && !m_isDead && currentMode(this) == Cube;
         if (cube && (isActive("double-jump") || isActive("random-orbs"))) {
             if (m_isOnGround) g_dj.groundPress = this;
