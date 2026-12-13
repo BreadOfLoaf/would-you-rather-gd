@@ -670,6 +670,10 @@ class $modify(WYRPlayLayer, PlayLayer) {
         std::vector<FakeOrb> orbs;
         float orbTimer = 3.f;
 
+        // Earthquake
+        float quakeTimer = 30.f;
+        float quakeWarn = -1.f; // counting down the rumble before the big one
+
         // Where the next ability name goes (top left)
         float abilityTop = -1.f;
 
@@ -949,6 +953,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->orbTimer = randf(2.f, 4.f);
         fields->portals.clear();
         fields->portalTimer = randf(5.f, 8.f);
+        fields->quakeTimer = randf(20.f, 35.f);
+        fields->quakeWarn = -1.f;
         fields->hops.clear();    // positions were put back in resetLevel
         fields->hopTimer = 2.f;
 
@@ -1063,6 +1069,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (isActive("snacks")) this->updateSnacks(dt);
         if (isActive("chaser")) this->updateChaser(dt);
         if (isActive("random-orbs")) this->updateOrbs(dt);
+        if (isActive("earthquake")) this->updateQuake(dt);
         if (isActive("random-portals")) this->updatePortals(dt);
         if (isActive("jumping-spikes")) this->updateHops(dt);
 
@@ -1470,6 +1477,28 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void updateChaser(float dt) {
         // The Monster only appears when you die (see onDeath).
+    }
+
+    // ------------------------------------------------- earthquake --
+
+    // About every 30 seconds: a light rumble, then a big shake (GD's own
+    // camera shake, like the shake trigger).
+    void updateQuake(float dt) {
+        auto fields = m_fields.self();
+        if (fields->quakeWarn >= 0.f) {
+            fields->quakeWarn -= dt;
+            if (fields->quakeWarn < 0.f) {
+                this->shakeCamera(1.8f, 7.f, 0.02f);
+                playSound("explode_11.ogg");
+                fields->quakeTimer = randf(25.f, 35.f);
+            }
+            return;
+        }
+        fields->quakeTimer -= dt;
+        if (fields->quakeTimer <= 0.f) {
+            fields->quakeWarn = 1.f;
+            this->shakeCamera(1.f, 1.5f, 0.02f); // the warning rumble
+        }
     }
 
     // ------------------------------------------------ random orbs --
