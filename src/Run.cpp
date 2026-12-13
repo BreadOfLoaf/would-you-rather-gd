@@ -21,6 +21,10 @@ std::vector<Option> const& allOptions() {
         { "snacks", "Snack Run", "Snacks float ahead of you. Miss 3 in one attempt and you starve.", Kind::Curse },
         { "random-portals", "Surprise Portals", "Random portals pop up right in front of you. A way back follows.", Kind::Curse },
         { "earthquake", "Earthquake", "About every 30 seconds the ground rumbles, then the whole screen shakes.", Kind::Curse },
+        { "mirror", "Mirror Mode", "Every level is mirrored, like a mirror portal at the start.", Kind::Curse, false, "fog" },
+        { "tunnel-vision", "Tunnel Vision", "Everything goes dark except a circle around you. It shrinks.", Kind::Curse },
+        { "fog", "Fog", "A thick fog hides what's coming. You see things late.", Kind::Curse, false, "mirror" },
+        { "blackouts", "Blackouts", "Every so often the lights flicker... then go out for a moment.", Kind::Curse },
         { "jumping-spikes", "Jumping Spikes", "Spikes ahead of you shake, then jump.", Kind::Curse },
         { "chaser", "The Monster", "Every time you die, a monster shows up and eats you.", Kind::Chaos },
 
