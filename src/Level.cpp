@@ -63,7 +63,6 @@ int g_jumpPresses = 0;
 
 struct FakeAd { char const* title; char const* body; };
 FakeAd const FAKE_ADS[] = {
-    { "HOT SINGLE SPIDERS", "Hot single spiders in your area want to teleport to you!" },
     { "DOWNLOAD MORE FPS", "Free 360 FPS! 100% real, no virus, trust me." },
     { "CONGRATULATIONS!", "You are the 1,000,000th cube! Claim your free orb now!" },
     { "WARNING!", "Your cube has 3 viruses. Jump 3 times to remove them." },
