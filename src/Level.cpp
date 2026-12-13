@@ -670,6 +670,21 @@ class $modify(WYRPlayLayer, PlayLayer) {
         std::vector<FakeOrb> orbs;
         float orbTimer = 3.f;
 
+        // Second wind: quiet checkpoints (attempt time, checkpoint), newest last
+        std::vector<std::pair<float, Ref<CheckpointObject>>> windCps;
+        float windCpTimer = 0.f;
+        bool windUsed = false;            // once per attempt
+        float windT = -1.f;               // cinematic clock; -1 = not playing
+        bool windRewound = false;
+        bool rewinding = false;           // resetLevel is our rewind, not a death
+        Ref<CheckpointObject> windTarget;
+        CCNode* windOverlay = nullptr;
+        struct Shard { CCNode* node; CCPoint vel; float spin; CCPoint from; };
+        std::vector<Shard> shards;
+        CCPoint windTo;
+        float musicVolume = 1.f;
+        float windFade = -1.f;            // music fade-in after the cinematic
+
         // Earthquake
         float quakeTimer = 30.f;
         float quakeWarn = -1.f; // counting down the rumble before the big one
@@ -953,6 +968,9 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->orbTimer = randf(2.f, 4.f);
         fields->portals.clear();
         fields->portalTimer = randf(5.f, 8.f);
+        fields->windCps.clear();
+        fields->windCpTimer = 0.f;
+        fields->windUsed = false;
         fields->quakeTimer = randf(20.f, 35.f);
         fields->quakeWarn = -1.f;
         fields->hops.clear();    // positions were put back in resetLevel
@@ -994,12 +1012,32 @@ class $modify(WYRPlayLayer, PlayLayer) {
     }
 
     void resetLevel() {
-        if (m_fields->fx) m_fields->fx->removeAllChildren();
+        auto fields = m_fields.self();
+        if (fields->rewinding) {
+            // Second Wind: GD loads our checkpoint like practice mode does.
+            if (fields->fx) fields->fx->removeAllChildren();
+            this->restoreHazards();
+            this->landHops();
+            m_checkpointArray->addObject(fields->windTarget);
+            PlayLayer::resetLevel();
+            m_checkpointArray->removeObject(fields->windTarget);
+            if (m_level) m_level->m_attempts = fields->savedAttempts;
+            fields->snacks.clear();
+            fields->snacksMissed = 0;
+            this->updateSnackLabel();
+            fields->orbs.clear();
+            fields->portals.clear();
+            fields->meteorTimer = 2.5f;
+            fields->lastX = -1.f;
+            return;
+        }
+        if (fields->windT >= 0.f) this->endWind(true); // restarted mid-cinematic
+        if (fields->fx) fields->fx->removeAllChildren();
         this->restoreHazards();
         this->landHops();
         PlayLayer::resetLevel();
-        if (m_level) m_level->m_attempts = m_fields->savedAttempts; // don't count attempts
-        if (m_fields->begun) this->newAttempt();
+        if (m_level) m_level->m_attempts = fields->savedAttempts; // don't count attempts
+        if (fields->begun) this->newAttempt();
     }
 
     void postUpdate(float dt) {
@@ -1035,6 +1073,23 @@ class $modify(WYRPlayLayer, PlayLayer) {
         }
 
         if (!m_player1 || m_player1->m_isDead || m_hasCompletedLevel) return;
+
+        if (fields->windFade >= 0.f) {
+            fields->windFade += dt;
+            float k = std::min(1.f, fields->windFade / 1.2f);
+            this->setMusicVolume(fields->musicVolume * k);
+            if (k >= 1.f) fields->windFade = -1.f;
+        }
+        if (isActive("second-wind") && !fields->windUsed && !m_isPracticeMode && !m_gameState.m_isDualMode) {
+            fields->windCpTimer -= dt;
+            if (fields->windCpTimer <= 0.f) {
+                fields->windCpTimer = 0.5f;
+                if (auto cp = this->createCheckpoint()) {
+                    fields->windCps.emplace_back(fields->attemptTime, cp);
+                    if (fields->windCps.size() > 8) fields->windCps.erase(fields->windCps.begin());
+                }
+            }
+        }
 
         bool shieldWasReady = fields->shield.ready();
         fields->shield.tick(dt);
@@ -1127,6 +1182,8 @@ class $modify(WYRPlayLayer, PlayLayer) {
                 return;
             }
         }
+        if (fields->windT >= 0.f) return; // mid-cinematic
+        if (realHit && player == m_player1 && this->trySecondWind()) return;
         bool wasAlive = player && !player->m_isDead;
         PlayLayer::destroyPlayer(player, object);
         if (fields->begun && wasAlive && player->m_isDead) this->onDeath(player);
@@ -1718,6 +1775,174 @@ class $modify(WYRPlayLayer, PlayLayer) {
         m_fields->hops.clear();
     }
 
+    // ------------------------------------------------- second wind --
+
+    void setMusicVolume(float v) {
+        auto engine = FMODAudioEngine::sharedEngine();
+        if (engine && engine->m_backgroundMusicChannel) engine->m_backgroundMusicChannel->setVolume(v);
+    }
+
+    CCPoint screenPos(PlayerObject* p) {
+        auto parent = p ? p->getParent() : nullptr;
+        if (!parent) return CCDirector::get()->getWinSize() / 2.f;
+        auto world = parent->convertToWorldSpace(p->getPosition());
+        return m_uiLayer ? m_uiLayer->convertToNodeSpace(world) : world;
+    }
+
+    // Once per attempt: instead of dying, a short cinematic, then you're
+    // back about 2 seconds earlier (GD's practice checkpoint system).
+    bool trySecondWind() {
+        auto fields = m_fields.self();
+        if (!isActive("second-wind") || fields->windUsed || m_isPracticeMode || m_gameState.m_isDualMode) return false;
+        Ref<CheckpointObject> target;
+        for (auto it = fields->windCps.rbegin(); it != fields->windCps.rend(); ++it) {
+            if (fields->attemptTime - it->first >= 1.8f) {
+                target = it->second;
+                break;
+            }
+        }
+        if (!target) return false; // too early in the attempt
+        fields->windUsed = true;
+        fields->windTarget = target;
+        fields->windT = 0.f;
+        fields->windRewound = false;
+        fields->windFade = -1.f;
+        if (auto engine = FMODAudioEngine::sharedEngine(); engine && engine->m_backgroundMusicChannel) {
+            float v = 1.f;
+            engine->m_backgroundMusicChannel->getVolume(&v);
+            if (v > 0.01f) fields->musicVolume = v;
+        }
+
+        auto win = CCDirector::get()->getWinSize();
+        auto overlay = CCNode::create();
+        m_uiLayer->addChild(overlay, 50);
+        fields->windOverlay = overlay;
+
+        // dim + cinematic bars
+        auto dim = CCLayerColor::create({ 0, 0, 0, 0 }, win.width, win.height);
+        overlay->addChild(dim, 0);
+        dim->runAction(CCFadeTo::create(0.3f, 120));
+        float barH = win.height * 0.1f;
+        auto top = CCLayerColor::create({ 0, 0, 0, 255 }, win.width, barH);
+        top->setPosition({ 0.f, win.height });
+        overlay->addChild(top, 2);
+        top->runAction(CCEaseOut::create(CCMoveTo::create(0.25f, { 0.f, win.height - barH }), 2.f));
+        auto bottom = CCLayerColor::create({ 0, 0, 0, 255 }, win.width, barH);
+        bottom->setPosition({ 0.f, -barH });
+        overlay->addChild(bottom, 2);
+        bottom->runAction(CCEaseOut::create(CCMoveTo::create(0.25f, { 0.f, 0.f }), 2.f));
+
+        // the cube shatters into pieces in your colours
+        auto at = this->screenPos(m_player1);
+        auto gm = GameManager::get();
+        ccColor3B c1 = gm->colorForIdx(gm->getPlayerColor());
+        ccColor3B c2 = gm->colorForIdx(gm->getPlayerColor2());
+        fields->shards.clear();
+        for (int i = 0; i < 16; i++) {
+            auto shard = CCDrawNode::create();
+            float sz = randf(3.f, 7.f);
+            CCPoint tri[3] = { { -sz, -sz * 0.8f }, { sz, -sz * randf(0.3f, 1.f) }, { randf(-sz, sz), sz } };
+            auto c = (i % 3 == 0) ? c2 : c1;
+            shard->drawPolygon(tri, 3, { c.r / 255.f, c.g / 255.f, c.b / 255.f, 1.f }, 0.6f, { 0.f, 0.f, 0.f, 1.f });
+            shard->setPosition(at);
+            overlay->addChild(shard, 1);
+            float ang = randf(0.f, 6.2832f), speed = randf(60.f, 160.f);
+            fields->shards.push_back({ shard, { std::cos(ang) * speed, std::sin(ang) * speed }, randf(-400.f, 400.f), at });
+        }
+        wave(overlay, at, { 255, 255, 255 }, 5.f, 60.f, 0.4f, true, 3);
+        m_player1->setVisible(false);
+        playSound("explode_11.ogg");
+        return true;
+    }
+
+    // Runs instead of GD's update while the cinematic plays (the level is frozen).
+    void windTick(float dt) {
+        auto fields = m_fields.self();
+        fields->windT += dt;
+        float t = fields->windT;
+        float const rewindAt = 0.9f, landAt = 1.3f, endAt = 1.9f;
+
+        // music fades out
+        this->setMusicVolume(fields->musicVolume * std::max(0.f, 1.f - t / 0.6f));
+
+        if (t < rewindAt) {
+            // pieces drift and slow down, like slow motion
+            float drag = std::max(0.f, 1.f - t / rewindAt);
+            for (auto& s : fields->shards) {
+                s.node->setPosition(s.node->getPosition() + s.vel * dt * drag);
+                s.node->setRotation(s.node->getRotation() + s.spin * dt * drag);
+            }
+            return;
+        }
+        if (!fields->windRewound) {
+            // back in time: GD loads the checkpoint
+            fields->windRewound = true;
+            fields->rewinding = true;
+            this->resetLevel();
+            fields->rewinding = false;
+            m_player1->setVisible(false);
+            fields->windTo = this->screenPos(m_player1);
+            for (auto& s : fields->shards) s.from = s.node->getPosition();
+            playSound("playSound_01.ogg");
+        }
+        if (t < landAt) {
+            // the pieces rush back together
+            float u = std::clamp((t - rewindAt) / (landAt - rewindAt), 0.f, 1.f);
+            float e = u * u * u;
+            for (auto& s : fields->shards) {
+                s.node->setPosition(s.from + (fields->windTo - s.from) * e);
+                s.node->setRotation(s.node->getRotation() + s.spin * dt * 2.f);
+            }
+            return;
+        }
+        if (!fields->shards.empty()) {
+            // whole again
+            for (auto& s : fields->shards) s.node->removeFromParent();
+            fields->shards.clear();
+            m_player1->setVisible(true);
+            auto overlay = fields->windOverlay;
+            burst(overlay, fields->windTo, { 1.f, 1.f, 1.f, 0.9f }, 30.f);
+            wave(overlay, fields->windTo, { 255, 220, 120 }, 10.f, 140.f, 0.6f, true, 6);
+            auto win = CCDirector::get()->getWinSize();
+            auto flash = CCLayerColor::create({ 255, 255, 255, 160 }, win.width, win.height);
+            overlay->addChild(flash, 3);
+            flash->runAction(CCFadeOut::create(0.3f));
+            auto text = CCLabelBMFont::create("SECOND WIND", "goldFont.fnt");
+            text->setPosition({ win.width / 2.f, win.height * 0.68f });
+            text->setScale(3.f);
+            overlay->addChild(text, 4);
+            text->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.1f)));
+            playSound("achievement_01.ogg");
+        }
+        if (t >= endAt) this->endWind(false);
+    }
+
+    void endWind(bool aborted) {
+        auto fields = m_fields.self();
+        fields->windT = -1.f;
+        fields->shards.clear();
+        if (auto overlay = fields->windOverlay) {
+            fields->windOverlay = nullptr;
+            if (aborted) overlay->removeFromParent();
+            else {
+                for (auto child : CCArrayExt<CCNode*>(overlay->getChildren())) {
+                    if (typeinfo_cast<CCRGBAProtocol*>(child)) child->runAction(CCFadeOut::create(0.3f));
+                }
+                overlay->runAction(CCSequence::create(CCDelayTime::create(0.35f), CCRemoveSelf::create(), nullptr));
+            }
+        }
+        if (m_player1) m_player1->setVisible(true);
+        fields->windTarget = nullptr;
+        if (aborted) {
+            this->setMusicVolume(fields->musicVolume);
+            fields->windFade = -1.f;
+        }
+        else {
+            fields->windFade = 0.f; // music fades back in
+            fields->invulnerable = 0.4f;
+        }
+    }
+
     // ----------------------------------------------- bouncy death --
 
     void spawnBounce(PlayerObject* player) {
@@ -1878,6 +2103,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
     }
 
     void onQuit() {
+        if (m_fields->windT >= 0.f || m_fields->windFade >= 0.f) this->setMusicVolume(m_fields->musicVolume);
         setSpeed(false);
         releaseAllIcons();
         g_portals = nullptr;
@@ -1888,6 +2114,18 @@ class $modify(WYRPlayLayer, PlayLayer) {
 // --------------------------------------------- base game layer bits --
 
 class $modify(WYRBaseGameLayer, GJBaseGameLayer) {
+    // Second Wind freezes the level while its cinematic plays.
+    void update(float dt) {
+        if (auto pl = typeinfo_cast<PlayLayer*>(this)) {
+            auto wyr = static_cast<WYRPlayLayer*>(pl);
+            if (wyr->m_fields->windT >= 0.f) {
+                wyr->windTick(dt);
+                return;
+            }
+        }
+        GJBaseGameLayer::update(dt);
+    }
+
     // Start As Wave: every attempt begins in wave.
     void setupLevelStart(LevelSettingsObject* settings) {
         if (settings && isActive("start-wave") && typeinfo_cast<PlayLayer*>(this)) settings->m_startMode = 4;

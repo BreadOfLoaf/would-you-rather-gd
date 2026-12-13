@@ -30,6 +30,7 @@ std::vector<Option> const& allOptions() {
         { "reroll", "Reroll", "Reroll one future Would You Rather.", Kind::Blessing, true },
         { "laser-eyes", "Laser Eyes", "Your eyes zap the next spike in front of you. Recharges 30 seconds after use.", Kind::Blessing },
         { "spikey-friend", "Spikey Friend", "A little spike buddy follows you and eats a spike now and then.", Kind::Blessing },
+        { "second-wind", "Second Wind", "Once per attempt, death doesn't stick: you rewind 2 seconds and keep going.", Kind::Blessing },
         { "double-jump", "Double Jump", "Jump in mid-air as a cube. Recharges 30 seconds after use.", Kind::Blessing },
 
         // ----------------------------------------------------- chaos --
