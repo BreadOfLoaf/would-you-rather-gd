@@ -63,9 +63,10 @@ int g_jumpPresses = 0;
 
 struct FakeAd { char const* title; char const* body; };
 FakeAd const FAKE_ADS[] = {
-    { "DOWNLOAD MORE FPS", "Free 360 FPS! 100% real, no virus, trust me." },
+    { "DOWNLOAD MORE FPS", "Free 360 FPS! 100% real, trust me." },
     { "CONGRATULATIONS!", "You are the 1,000,000th cube! Claim your free orb now!" },
-    { "WARNING!", "Your cube has 3 viruses. Jump 3 times to remove them." },
+    { "TRY GRIEF!", "Guaranteed joy!" },
+    { "SHOCKING!", "Top players scratch their head at this impossible challenge!" },
     { "1 WEIRD TRICK", "Extreme Demon creators HATE this one simple cube!" },
     { "LIMITED OFFER", "Buy 2 spikes, get 1 free! Offer ends never." },
     { "ARE YOU STILL THERE?", "Your attempt will continue after this short ad." },
@@ -941,7 +942,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         show(fields->jump.name, "double-jump");
         show(fields->laser.name, "laser-eyes");
         show(fields->snackLabel, "snacks");
-        show(fields->buddy, "spikey-friend");
+        if (fields->buddy && !fields->buddyBusy) fields->buddy->setVisible(false);
         if (!isActive("shaky-icon") && fields->shaking) {
             fields->shaking = false;
             for (auto p : { m_player1, m_player2 }) {
@@ -1001,6 +1002,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (fields->buddy) {
             fields->buddy->stopAllActions();
             fields->buddy->setScale(1.f);
+            fields->buddy->setVisible(false); // only shows up to munch
             fields->buddyBusy = false;
         }
         fields->buddyTimer = randf(8.f, 14.f);
@@ -1516,7 +1518,13 @@ class $modify(WYRPlayLayer, PlayLayer) {
         auto to = objectPosIn(fields->persist, target);
         Ref<GameObject> obj = target;
         auto self = this;
+        // He only shows up for the munch: pops in next to you, eats, pops out.
+        buddy->stopAllActions();
+        buddy->setScale(0.f);
+        buddy->setVisible(true);
+        burst(fields->persist, buddy->getPosition(), { 1.f, 1.f, 1.f, 0.7f }, 12.f);
         buddy->runAction(CCSequence::create(
+            CCEaseBackOut::create(CCScaleTo::create(0.2f, 1.f)),
             CCEaseInOut::create(CCMoveTo::create(0.45f, to + CCPoint { 0.f, 10.f }), 2.f),
             CallFuncExt::create([self, obj, to] {
                 auto f = static_cast<WYRPlayLayer*>(self)->m_fields.self();
@@ -1526,7 +1534,13 @@ class $modify(WYRPlayLayer, PlayLayer) {
             }),
             CCScaleTo::create(0.08f, 1.4f),
             CCScaleTo::create(0.12f, 1.f),
-            CallFuncExt::create([self] { static_cast<WYRPlayLayer*>(self)->m_fields->buddyBusy = false; }),
+            CCDelayTime::create(0.15f),
+            CCEaseBackIn::create(CCScaleTo::create(0.2f, 0.f)),
+            CallFuncExt::create([self] {
+                auto f = static_cast<WYRPlayLayer*>(self)->m_fields.self();
+                f->buddyBusy = false;
+                if (f->buddy) f->buddy->setVisible(false);
+            }),
             nullptr
         ));
     }
