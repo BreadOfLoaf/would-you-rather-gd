@@ -473,7 +473,7 @@ struct Snack {
 // colour (leaves, bone, ...).
 struct SnackItem { int key; ccColor3B main; ccColor3B detail; };
 SnackItem const SNACK_ITEMS[] = {
-    { 4529, { 255, 205, 40 }, { 230, 160, 20 } },   // cheese
+    { 4529, { 255, 205, 40 }, { 200, 140, 10 } },   // cheese
     { 4530, { 225, 40, 40 }, { 70, 180, 60 } },     // apple
     { 4531, { 255, 130, 30 }, { 70, 180, 60 } },    // carrot
     // meat: 4534 turned out to be the wrong object, ID to confirm
@@ -482,8 +482,12 @@ SnackItem const SNACK_ITEMS[] = {
 CCNode* makeSnack() {
     auto const& item = SNACK_ITEMS[randInt(0, static_cast<int>(std::size(SNACK_ITEMS)) - 1)];
     if (auto obj = GameObject::createWithKey(item.key)) {
+        // main colour on the body, secondary on the details (leaf, top, holes)
         obj->setObjectColor(item.main);
+        obj->updateMainColor(item.main);
         obj->setChildColor(item.detail);
+        obj->updateSecondaryColor(item.detail);
+        if (obj->m_colorSprite) obj->m_colorSprite->setColor(item.detail);
         auto root = CCNode::create();
         root->addChild(obj);
         return root;
@@ -980,7 +984,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         g_dj.pending = nullptr;
         g_dj.groundPress = nullptr;
         fields->jump.reset();
-        fields->meteorTimer = 2.5f;
+        fields->meteorTimer = 5.f;
         fields->lastX = -1.f;
         fields->vx = 0.f;
 
@@ -1026,7 +1030,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         fields->hopTimer = 2.f;
 
         fields->snacks.clear(); // their nodes live in fx, cleared on reset
-        fields->snackTimer = 2.f;
+        fields->snackTimer = 4.f;
         fields->snacksMissed = 0;
         fields->snacksEaten = 0;
         this->updateSnackLabel();
@@ -1076,7 +1080,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             this->updateSnackLabel();
             fields->orbs.clear();
             fields->portals.clear();
-            fields->meteorTimer = 2.5f;
+            fields->meteorTimer = 5.f;
             fields->lastX = -1.f;
             return;
         }
@@ -1164,7 +1168,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             fields->lastX = x;
             fields->meteorTimer -= dt;
             if (fields->meteorTimer <= 0.f) {
-                fields->meteorTimer = randf(3.5f, 6.f);
+                fields->meteorTimer = randf(7.f, 11.f);
                 this->spawnMeteor();
             }
         }
@@ -1542,7 +1546,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
         fields->snackTimer -= dt;
         if (fields->snackTimer <= 0.f) {
-            fields->snackTimer = randf(6.f, 9.f); // rarer, so fewer chances to miss
+            fields->snackTimer = randf(10.f, 14.f); // rare, so fewer chances to miss
             auto node = makeSnack();
             CCPoint pos { p.x + dir * 260.f, p.y + randf(-10.f, 10.f) };
             node->setPosition(pos);
@@ -1580,7 +1584,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
             snacks.erase(snacks.begin() + i);
             this->updateSnackLabel();
             if (fields->snacksMissed >= 3) {
-                this->meteorHit(m_player1); // starved
+                this->meteorHit(m_player1); // went hungry
                 return;
             }
         }
