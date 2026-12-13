@@ -1232,7 +1232,9 @@ class $modify(WYRPlayLayer, PlayLayer) {
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         auto fields = m_fields.self();
-        bool realHit = fields->begun && player && !player->m_isDead && object && object != m_anticheatSpike;
+        // Some deaths (like bonking a block) may come without an object, so
+        // only GD's anti-cheat check is ignored here.
+        bool realHit = fields->begun && player && !player->m_isDead && !(object && object == m_anticheatSpike);
         if (realHit && isActive("shield")) {
             if (fields->invulnerable > 0.f) return; // still inside the thing that broke the shield
             if (fields->shield.ready()) {
@@ -2011,7 +2013,16 @@ class $modify(WYRPlayLayer, PlayLayer) {
                 break;
             }
         }
-        if (!target) return false; // too early in the attempt
+        if (!target) {
+            // under 2 seconds in: take the oldest one that's at least a bit back
+            for (auto& [t, cp] : fields->windCps) {
+                if (fields->attemptTime - t >= 0.8f) {
+                    target = cp;
+                    break;
+                }
+            }
+        }
+        if (!target) return false; // right at the start of the attempt
         fields->windUsed = true;
         fields->windTarget = target;
         fields->windT = 0.f;
