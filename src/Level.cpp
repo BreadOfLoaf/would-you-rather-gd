@@ -649,7 +649,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         CCLabelBMFont* narratorLabel = nullptr;
 
         // RobTop
-        float robTimer = 8.f;
+        float robTimer = 16.f;
 
         // Effects that survive restarts (ghost, spike buddy)
         CCNode* persist = nullptr;
@@ -1191,7 +1191,7 @@ class $modify(WYRPlayLayer, PlayLayer) {
         if (isActive("robtop")) {
             fields->robTimer -= dt;
             if (fields->robTimer <= 0.f) {
-                fields->robTimer = randf(14.f, 22.f);
+                fields->robTimer = randf(28.f, 44.f);
                 this->showRobTop();
             }
         }
@@ -1873,7 +1873,11 @@ class $modify(WYRPlayLayer, PlayLayer) {
             int now = currentMode(m_player1);
             int mode = randInt(0, ModeCount - 2);
             if (mode >= now) mode++;
-            this->addFakePortal({ p.x + dir * 320.f, p.y }, mode, false);
+            // Dodgeable: either on your path (jump over it) or floating
+            // above it (just don't jump).
+            float up = m_player1->m_isUpsideDown ? -1.f : 1.f;
+            float lift = randInt(0, 1) ? 0.f : 65.f * up;
+            this->addFakePortal({ p.x + dir * 320.f, p.y + lift }, mode, false);
         }
 
         auto& portals = fields->portals;
@@ -1882,13 +1886,14 @@ class $modify(WYRPlayLayer, PlayLayer) {
             if (!fp.passed && (p.x - fp.pos.x) * dir >= 0.f) {
                 fp.passed = true;
                 int from = currentMode(m_player1);
-                if (from != fp.mode) {
+                bool touched = std::abs(p.y - fp.pos.y) < 40.f; // over or under it = dodged
+                if (touched && from != fp.mode) {
                     switchMode(this, m_player1, fp.mode);
                     wave(fx, p, { 255, 255, 255 }, 10.f, 60.f, 0.4f, true, 4);
                     playSound("portal01.ogg");
                 }
                 // and a way back to what you were, a bit later
-                if (!fp.isReturn && from != fp.mode) this->addFakePortal({ p.x + dir * randf(300.f, 420.f), p.y }, from, true);
+                if (touched && !fp.isReturn && from != fp.mode) this->addFakePortal({ p.x + dir * randf(300.f, 420.f), p.y }, from, true);
             }
             if (fp.passed && (p.x - fp.pos.x) * dir > 150.f) {
                 fp.node->removeFromParent();

@@ -19,7 +19,7 @@ std::vector<Option> const& allOptions() {
         { "lying-progress", "Lying Progress Bar", "The percentage lies to you. A lot.", Kind::Curse },
         { "meteors", "Meteor Shower", "Meteors rain down on the level. Watch for their shadows.", Kind::Curse },
         { "snacks", "Snack Run", "Snacks float ahead of you. Miss 3 in one attempt and you go hungry.", Kind::Curse },
-        { "random-portals", "Surprise Portals", "Random portals pop up right in front of you. A way back follows.", Kind::Curse },
+        { "random-portals", "Surprise Portals", "Random portals pop up in front of you. Dodge them or take the trip.", Kind::Curse },
         { "earthquake", "Earthquake", "About every 30 seconds the ground rumbles, then the whole screen shakes.", Kind::Curse },
         { "speed-surges", "Speed Surges", "Every so often: a warning, then 3 seconds at x1.25 speed.", Kind::Curse },
         { "shaky-icon", "Shaky Icon", "Your icon never stops shaking. Too much coffee.", Kind::Curse },
